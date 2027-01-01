@@ -1063,14 +1063,14 @@ function conversationsForStorage() {
       return {
         ...message,
         attachments: message.attachments.map((file) =>
-          file.id && file.stored
+          file.id
             ? {
                 id: file.id,
                 name: file.name,
                 kind: file.kind,
                 size: file.size,
                 type: file.type,
-                stored: true,
+                stored: Boolean(file.stored),
               }
             : file
         ),
@@ -1131,37 +1131,6 @@ function deleteAttachmentPayloads(ids) {
         }).finally(() => db.close())
     )
     .catch(() => {});
-}
-
-async function listAttachmentIds() {
-  const db = await openAttachmentDb();
-  const ids = await new Promise((resolve, reject) => {
-    const tx = db.transaction(ATTACHMENT_STORE, "readonly");
-    const request = tx.objectStore(ATTACHMENT_STORE).getAllKeys();
-    request.onsuccess = () => resolve(request.result || []);
-    request.onerror = () => reject(request.error || new Error("Could not list attachments."));
-  });
-  db.close();
-  return ids;
-}
-
-function referencedAttachmentIds() {
-  const ids = new Set();
-  APP_STATE.conversations.forEach((conversation) => {
-    conversation.messages.forEach((message) => {
-      (message.attachments || []).forEach((file) => {
-        if (file.id) ids.add(file.id);
-      });
-    });
-  });
-  return ids;
-}
-
-async function pruneOrphanAttachments() {
-  const keep = referencedAttachmentIds();
-  const ids = await listAttachmentIds();
-  const orphans = ids.filter((id) => !keep.has(id));
-  if (orphans.length) deleteAttachmentPayloads(orphans);
 }
 
 async function hydrateAttachmentPayloads() {
@@ -1436,15 +1405,34 @@ function buildApiMessages(conversation) {
     }));
 }
 
+function unlockComposer() {
+  APP_STATE.isLoading = false;
+  elements.sendBtn.disabled = false;
+}
+
 async function handleSendMessage(event) {
   if (event) event.preventDefault();
-  await waitForAttachmentReads();
-  await ensureAttachmentsReady();
+  if (APP_STATE.isLoading) return;
+  APP_STATE.isLoading = true;
+  elements.sendBtn.disabled = true;
+
+  try {
+    await waitForAttachmentReads();
+    await ensureAttachmentsReady();
+  } catch (error) {
+    unlockComposer();
+    return;
+  }
+
   const messageText = elements.messageInput.value.trim();
-  const attachments = APP_STATE.pendingAttachments.slice();
-  if ((!messageText && !attachments.length) || APP_STATE.isLoading) return;
+  let attachments = APP_STATE.pendingAttachments.slice();
+  if (!messageText && !attachments.length) {
+    unlockComposer();
+    return;
+  }
 
   if (!APP_STATE.apiKey) {
+    unlockComposer();
     UI.showApiKeyModal();
     return;
   }
@@ -1452,32 +1440,47 @@ async function handleSendMessage(event) {
   if (APP_STATE.chatMode === "single") {
     if (!APP_STATE.selectedModelSingle) {
       UI.showError("Please select a model");
+      unlockComposer();
       return;
     }
   } else if (!APP_STATE.selectedModelA || !APP_STATE.selectedModelB) {
     UI.showError("Please select both Model A and Model B");
+    unlockComposer();
     return;
   }
 
-  if (!ConversationManager.getCurrentConversation()) {
-    ConversationManager.createConversation();
+  let conversation = ConversationManager.getCurrentConversation();
+  if (!conversation) {
+    conversation = ConversationManager.createConversation();
     UI.renderConversations();
   }
+  const conversationId = conversation.id;
 
   await persistMessageAttachments(attachments);
-  ConversationManager.addMessage("user", messageText, null, null, null, null, attachments);
-  APP_STATE.pendingAttachments = [];
+
+  if (!APP_STATE.conversations.some((item) => item.id === conversationId)) {
+    UI.showError("That chat was removed before the message could be sent.");
+    unlockComposer();
+    return;
+  }
+
+  const pendingIds = new Set(APP_STATE.pendingAttachments.map((file) => file.id));
+  attachments = attachments.filter((file) => pendingIds.has(file.id));
+  if (!messageText && !attachments.length) {
+    unlockComposer();
+    return;
+  }
+
+  ConversationManager.addMessage("user", messageText, null, null, null, conversationId, attachments);
+  const sentIds = new Set(attachments.map((file) => file.id));
+  APP_STATE.pendingAttachments = APP_STATE.pendingAttachments.filter((file) => !sentIds.has(file.id));
   renderAttachmentTray();
   elements.messageInput.value = "";
   elements.messageInput.style.height = "auto";
   UI.renderConversations();
   UI.renderMessages();
 
-  APP_STATE.isLoading = true;
-  elements.sendBtn.disabled = true;
-
-  const conversation = ConversationManager.getCurrentConversation();
-  const conversationId = conversation.id;
+  conversation = APP_STATE.conversations.find((item) => item.id === conversationId);
   const currentMessages = buildApiMessages(conversation);
   const stillCurrent = () => APP_STATE.currentConversationId === conversationId;
 
@@ -1823,9 +1826,7 @@ async function init() {
   UI.renderConversations();
   if (APP_STATE.currentConversationId) UI.renderMessages();
 
-  attachmentHydration = hydrateAttachmentPayloads()
-    .catch(() => {})
-    .then(() => pruneOrphanAttachments().catch(() => {}));
+  attachmentHydration = hydrateAttachmentPayloads().catch(() => {});
 
   if (!APP_STATE.apiKey) {
     UI.showApiKeyModal();
