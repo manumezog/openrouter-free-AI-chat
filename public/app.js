@@ -1,192 +1,324 @@
-// ===========================
-// Application State
-// ===========================
-const APP_STATE = {
-  apiKey: localStorage.getItem("openrouter_api_key") || "",
-  conversations: JSON.parse(localStorage.getItem("conversations") || "[]"),
-  currentConversationId:
-    localStorage.getItem("current_conversation_id") || null,
-  allModels: [], // All fetched models
-  availableModels: [], // Filtered models based on current filter
-  // Chat mode: 'single' or 'compare'
-  chatMode: localStorage.getItem("chat_mode") || "single",
-  // Model filter: 'free', 'paid', or 'all'
-  modelFilter: localStorage.getItem("model_filter") || "free",
-  // Single model selection
-  selectedModelSingle: localStorage.getItem("selected_model_single") || "",
-  // Dual model selection
-  selectedModelA: localStorage.getItem("selected_model_a") || "",
-  selectedModelB: localStorage.getItem("selected_model_b") || "",
-  isLoading: false,
+// AI Chat Comparator
+// Static client: OpenRouter calls, local history, single + compare modes.
+
+const STORAGE = {
+  apiKey: "openrouter_api_key",
+  conversations: "conversations",
+  current: "current_conversation_id",
+  mode: "chat_mode",
+  filter: "model_filter",
+  single: "selected_model_single",
+  modelA: "selected_model_a",
+  modelB: "selected_model_b",
+  theme: "theme",
 };
 
-// ===========================
-// DOM Elements
-// ===========================
+const PROVIDER_NAMES = {
+  openai: "OpenAI",
+  anthropic: "Anthropic",
+  google: "Google",
+  meta: "Meta",
+  "meta-llama": "Meta",
+  mistralai: "Mistral",
+  deepseek: "DeepSeek",
+  qwen: "Qwen",
+  "x-ai": "xAI",
+  "z-ai": "Z.ai",
+  nvidia: "NVIDIA",
+  amazon: "Amazon",
+  cohere: "Cohere",
+  perplexity: "Perplexity",
+  moonshotai: "Moonshot",
+  microsoft: "Microsoft",
+  openrouter: "OpenRouter",
+  minimax: "MiniMax",
+  tencent: "Tencent",
+  liquid: "Liquid",
+  nousresearch: "Nous",
+};
+
+const PROVIDER_ORDER = [
+  "OpenRouter",
+  "OpenAI",
+  "Anthropic",
+  "Google",
+  "Meta",
+  "Mistral",
+  "DeepSeek",
+  "Qwen",
+  "xAI",
+  "NVIDIA",
+  "Amazon",
+  "Cohere",
+  "Perplexity",
+];
+
+const APP_STATE = {
+  apiKey: localStorage.getItem(STORAGE.apiKey) || "",
+  conversations: readJson(STORAGE.conversations, []),
+  currentConversationId: localStorage.getItem(STORAGE.current) || null,
+  allModels: [],
+  availableModels: [],
+  chatMode: localStorage.getItem(STORAGE.mode) || "single",
+  modelFilter: localStorage.getItem(STORAGE.filter) || "free",
+  selectedModelSingle: localStorage.getItem(STORAGE.single) || "",
+  selectedModelA: localStorage.getItem(STORAGE.modelA) || "",
+  selectedModelB: localStorage.getItem(STORAGE.modelB) || "",
+  isLoading: false,
+  modelsStatus: "idle",
+  comparePanel: "A",
+  pickerQuery: { single: "", A: "", B: "" },
+};
+
 const elements = {
   apiKeyModal: document.getElementById("api-key-modal"),
+  apiKeyForm: document.getElementById("api-key-form"),
   apiKeyInput: document.getElementById("api-key-input"),
-  saveApiKeyBtn: document.getElementById("save-api-key-btn"),
+  apiKeyError: document.getElementById("api-key-error"),
+  apiKeyCloseBtn: document.getElementById("api-key-close-btn"),
+  apiKeyCancelBtn: document.getElementById("api-key-cancel-btn"),
+  toggleKeyVisibility: document.getElementById("toggle-key-visibility"),
   conversationsList: document.getElementById("conversations-list"),
   newConversationBtn: document.getElementById("new-conversation-btn"),
-  // Toggle controls
   chatModeToggle: document.getElementById("chat-mode-toggle"),
   modelFilterToggle: document.getElementById("model-filter-toggle"),
-  // Single model selector
   singleModelSelector: document.getElementById("single-model-selector"),
-  modelSelectorSingle: document.getElementById("model-selector-single"),
-  dropdownListSingle: document.getElementById("dropdown-list-single"),
-  // Dual model selectors
   dualModelSelectors: document.getElementById("dual-model-selectors"),
-  modelSelectorA: document.getElementById("model-selector-a"),
-  modelSelectorB: document.getElementById("model-selector-b"),
-  dropdownListA: document.getElementById("dropdown-list-a"),
-  dropdownListB: document.getElementById("dropdown-list-b"),
   panelAModelName: document.getElementById("panel-a-model-name"),
   panelBModelName: document.getElementById("panel-b-model-name"),
-  // Chat containers
   singleChatContainer: document.getElementById("single-chat-container"),
   comparisonContainer: document.getElementById("comparison-container"),
-  // Message containers
+  comparePanels: document.querySelector(".compare-panels"),
   messagesContainerSingle: document.getElementById("messages-container-single"),
   messagesContainerA: document.getElementById("messages-container-a"),
   messagesContainerB: document.getElementById("messages-container-b"),
   messageInput: document.getElementById("message-input"),
   sendBtn: document.getElementById("send-btn"),
+  composer: document.getElementById("composer"),
   settingsBtn: document.getElementById("settings-btn"),
-  // Mobile sidebar elements
+  settingsBtnSidebar: document.getElementById("settings-btn-sidebar"),
+  themeToggle: document.getElementById("theme-toggle"),
+  themeToggleSidebar: document.getElementById("theme-toggle-sidebar"),
   sidebar: document.getElementById("sidebar"),
   sidebarOverlay: document.getElementById("sidebar-overlay"),
   mobileMenuToggle: document.getElementById("mobile-menu-toggle"),
   sidebarCloseBtn: document.getElementById("sidebar-close-btn"),
+  toastRegion: document.getElementById("toast-region"),
 };
 
-// ===========================
-// OpenRouter API Client
-// ===========================
+const PICKERS = {
+  single: {
+    root: document.querySelector('[data-picker="single"]'),
+    trigger: document.getElementById("model-trigger-single"),
+    panel: document.getElementById("model-panel-single"),
+    search: document.getElementById("model-search-single"),
+    list: document.getElementById("model-list-single"),
+  },
+  A: {
+    root: document.querySelector('[data-picker="A"]'),
+    trigger: document.getElementById("model-trigger-a"),
+    panel: document.getElementById("model-panel-a"),
+    search: document.getElementById("model-search-a"),
+    list: document.getElementById("model-list-a"),
+  },
+  B: {
+    root: document.querySelector('[data-picker="B"]'),
+    trigger: document.getElementById("model-trigger-b"),
+    panel: document.getElementById("model-panel-b"),
+    search: document.getElementById("model-search-b"),
+    list: document.getElementById("model-list-b"),
+  },
+};
+
+function readJson(key, fallback) {
+  try {
+    return JSON.parse(localStorage.getItem(key) || "null") ?? fallback;
+  } catch (error) {
+    return fallback;
+  }
+}
+
+function escapeHtml(value) {
+  return String(value ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+function safeUrl(url) {
+  try {
+    const parsed = new URL(url, window.location.origin);
+    if (["http:", "https:", "mailto:"].includes(parsed.protocol)) {
+      return parsed.href;
+    }
+  } catch (error) {
+    return "";
+  }
+  return "";
+}
+
+function isFreeModel(model) {
+  const pricing = model && model.pricing;
+  if (!pricing) return false;
+  return parseFloat(pricing.prompt) === 0 && parseFloat(pricing.completion) === 0;
+}
+
+function providerKey(modelId) {
+  const raw = String(modelId || "").split("/")[0] || "other";
+  return raw.replace(/^~/, "");
+}
+
+function providerLabel(modelId) {
+  const key = providerKey(modelId);
+  if (PROVIDER_NAMES[key]) return PROVIDER_NAMES[key];
+  return key
+    .split(/[-_]/)
+    .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
+    .join(" ");
+}
+
+function formatContext(length) {
+  const n = Number(length);
+  if (!n) return "";
+  if (n >= 1000000) return `${(n / 1000000).toFixed(n % 1000000 === 0 ? 0 : 1)}M ctx`;
+  if (n >= 1000) return `${Math.round(n / 1000)}K ctx`;
+  return `${n} ctx`;
+}
+
+function formatCost(cost) {
+  const n = Number(cost);
+  if (!Number.isFinite(n) || n === 0) return "$0.00";
+  if (n < 0.0001) return `$${n.toFixed(6)}`;
+  if (n < 0.01) return `$${n.toFixed(4)}`;
+  return `$${n.toFixed(2)}`;
+}
+
+function modelById(id) {
+  return (
+    APP_STATE.availableModels.find((model) => model.id === id) ||
+    APP_STATE.allModels.find((model) => model.id === id) ||
+    null
+  );
+}
+
+function selectedIdFor(picker) {
+  if (picker === "single") return APP_STATE.selectedModelSingle;
+  if (picker === "A") return APP_STATE.selectedModelA;
+  return APP_STATE.selectedModelB;
+}
+
+function setSelectedId(picker, id) {
+  if (picker === "single") {
+    APP_STATE.selectedModelSingle = id;
+    localStorage.setItem(STORAGE.single, id);
+  } else if (picker === "A") {
+    APP_STATE.selectedModelA = id;
+    localStorage.setItem(STORAGE.modelA, id);
+  } else {
+    APP_STATE.selectedModelB = id;
+    localStorage.setItem(STORAGE.modelB, id);
+  }
+}
+
 const OpenRouterAPI = {
   baseURL: "https://openrouter.ai/api/v1",
 
   async fetchAllModels() {
-    try {
-      const response = await fetch(`${this.baseURL}/models`, {
-        headers: {
-          Authorization: `Bearer ${APP_STATE.apiKey}`,
-        },
-      });
-
-      if (!response.ok) {
-        throw new Error("Failed to fetch models");
-      }
-
-      const data = await response.json();
-      return data.data || [];
-    } catch (error) {
-      console.error("Error fetching models:", error);
-      throw error;
+    const headers = {};
+    if (APP_STATE.apiKey) {
+      headers.Authorization = `Bearer ${APP_STATE.apiKey}`;
     }
+    const response = await fetch(`${this.baseURL}/models`, { headers });
+    if (!response.ok) {
+      throw new Error("Failed to fetch models");
+    }
+    const data = await response.json();
+    return data.data || [];
   },
-  
-  // Filter models based on free/paid/all selection
+
   filterModels(allModels, filter) {
-    if (filter === 'all') {
-      return allModels;
-    }
-    
+    if (filter === "all") return allModels;
     return allModels.filter((model) => {
-      const pricing = model.pricing;
-      const isFree = pricing &&
-        (pricing.prompt === "0" || pricing.prompt === 0 || parseFloat(pricing.prompt) === 0) &&
-        (pricing.completion === "0" || pricing.completion === 0 || parseFloat(pricing.completion) === 0);
-      
-      return filter === 'free' ? isFree : !isFree;
+      const free = isFreeModel(model);
+      return filter === "free" ? free : !free;
     });
   },
 
   async sendMessage(messages, model, onChunk = null) {
-    try {
-      const useStreaming = onChunk !== null;
-      
-      const response = await fetch(`${this.baseURL}/chat/completions`, {
-        method: "POST",
-        headers: {
-          Authorization: `Bearer ${APP_STATE.apiKey}`,
-          "Content-Type": "application/json",
-          "HTTP-Referer": "https://ai-chat.mezapps.com/",
-          "X-Title": "AIchatApp",
-        },
-        body: JSON.stringify({
-          model: model,
-          messages: messages,
-          stream: useStreaming,
-        }),
-      });
+    const useStreaming = onChunk !== null;
+    const response = await fetch(`${this.baseURL}/chat/completions`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${APP_STATE.apiKey}`,
+        "Content-Type": "application/json",
+        "HTTP-Referer": "https://ai-chat.mezapps.com/",
+        "X-Title": "AIchatApp",
+      },
+      body: JSON.stringify({
+        model,
+        messages,
+        stream: useStreaming,
+      }),
+    });
 
-      if (!response.ok) {
+    if (!response.ok) {
+      let message = "Failed to send message";
+      try {
         const errorData = await response.json();
-        throw new Error(errorData.error?.message || "Failed to send message");
+        message = errorData.error?.message || message;
+      } catch (error) {
+        message = `Request failed (${response.status})`;
       }
+      throw new Error(message);
+    }
 
-      // Non-streaming response
-      if (!useStreaming) {
-        const data = await response.json();
-        return {
-          content: data.choices[0].message.content,
-          usage: data.usage || {},
-          model: data.model || model,
-        };
-      }
-      
-      // Streaming response
-      const reader = response.body.getReader();
-      const decoder = new TextDecoder();
-      let fullContent = '';
-      let usage = {};
-      
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        
-        const chunk = decoder.decode(value, { stream: true });
-        const lines = chunk.split('\n');
-        
-        for (const line of lines) {
-          if (line.startsWith('data: ')) {
-            const data = line.slice(6);
-            if (data === '[DONE]') continue;
-            
-            try {
-              const parsed = JSON.parse(data);
-              const delta = parsed.choices?.[0]?.delta?.content;
-              if (delta) {
-                fullContent += delta;
-                onChunk(delta, fullContent);
-              }
-              // Capture usage if present (usually in final chunk)
-              if (parsed.usage) {
-                usage = parsed.usage;
-              }
-            } catch (e) {
-              // Skip parsing errors for incomplete chunks
-            }
+    if (!useStreaming) {
+      const data = await response.json();
+      return {
+        content: data.choices[0].message.content,
+        usage: data.usage || {},
+        model: data.model || model,
+      };
+    }
+
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    let fullContent = "";
+    let usage = {};
+    let buffer = "";
+
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      const lines = buffer.split("\n");
+      buffer = lines.pop() || "";
+
+      for (const line of lines) {
+        if (!line.startsWith("data: ")) continue;
+        const data = line.slice(6).trim();
+        if (!data || data === "[DONE]") continue;
+        try {
+          const parsed = JSON.parse(data);
+          const delta = parsed.choices?.[0]?.delta?.content;
+          if (delta) {
+            fullContent += delta;
+            onChunk(delta, fullContent);
           }
+          if (parsed.usage) usage = parsed.usage;
+        } catch (error) {
+          // Incomplete SSE chunks are ignored until the next read.
         }
       }
-      
-      return {
-        content: fullContent,
-        usage: usage,
-        model: model,
-      };
-    } catch (error) {
-      console.error("Error sending message:", error);
-      throw error;
     }
+
+    return { content: fullContent, usage, model };
   },
-  
-  // Get model pricing info
+
   getModelPricing(modelId) {
-    const model = APP_STATE.availableModels.find(m => m.id === modelId);
+    const model = modelById(modelId);
     if (model && model.pricing) {
       return {
         prompt: parseFloat(model.pricing.prompt) || 0,
@@ -197,53 +329,51 @@ const OpenRouterAPI = {
   },
 };
 
-// ===========================
-// Conversation Management
-// ===========================
 const ConversationManager = {
   createConversation() {
     const newConversation = {
       id: Date.now().toString(),
-      title: "New Comparison",
-      messages: [], // Will contain messages with panel indicator
+      title: APP_STATE.chatMode === "compare" ? "New comparison" : "New chat",
+      messages: [],
       modelA: APP_STATE.selectedModelA,
       modelB: APP_STATE.selectedModelB,
       createdAt: new Date().toISOString(),
       updatedAt: new Date().toISOString(),
     };
-
     APP_STATE.conversations.unshift(newConversation);
     APP_STATE.currentConversationId = newConversation.id;
+    localStorage.setItem(STORAGE.current, newConversation.id);
     this.saveConversations();
     return newConversation;
   },
 
   getCurrentConversation() {
     return APP_STATE.conversations.find(
-      (c) => c.id === APP_STATE.currentConversationId
+      (conversation) => conversation.id === APP_STATE.currentConversationId
     );
   },
 
-  addMessage(role, content, panel = null, model = null, metrics = null) {
-    const conversation = this.getCurrentConversation();
+  addMessage(role, content, panel = null, model = null, metrics = null, conversationId = null) {
+    const conversation = conversationId
+      ? APP_STATE.conversations.find((item) => item.id === conversationId)
+      : this.getCurrentConversation();
     if (!conversation) return;
 
     conversation.messages.push({
-      role: role,
-      content: content,
-      panel: panel, // 'A', 'B', or null for user messages
-      model: model,
-      metrics: metrics, // { timeElapsed, wordCount, tokenCount, cost }
+      role,
+      content,
+      panel,
+      model,
+      metrics,
       timestamp: new Date().toISOString(),
     });
 
-    // Update conversation title based on first user message
     if (
       role === "user" &&
-      conversation.messages.filter((m) => m.role === "user").length === 1
+      conversation.messages.filter((message) => message.role === "user").length === 1
     ) {
       conversation.title =
-        content.substring(0, 40) + (content.length > 40 ? "..." : "");
+        content.substring(0, 42) + (content.length > 42 ? "…" : "");
     }
 
     conversation.updatedAt = new Date().toISOString();
@@ -252,1123 +382,1040 @@ const ConversationManager = {
 
   switchConversation(conversationId) {
     APP_STATE.currentConversationId = conversationId;
-    localStorage.setItem("current_conversation_id", conversationId);
+    localStorage.setItem(STORAGE.current, conversationId);
     UI.renderMessages();
     UI.renderConversations();
-    // Close sidebar on mobile after selecting conversation
-    if (typeof closeMobileSidebar === "function") {
-      closeMobileSidebar();
+    closeMobileSidebar();
+  },
+
+  deleteConversation(conversationId) {
+    APP_STATE.conversations = APP_STATE.conversations.filter(
+      (conversation) => conversation.id !== conversationId
+    );
+    if (APP_STATE.currentConversationId === conversationId) {
+      APP_STATE.currentConversationId = APP_STATE.conversations[0]?.id || null;
+      if (APP_STATE.currentConversationId) {
+        localStorage.setItem(STORAGE.current, APP_STATE.currentConversationId);
+      } else {
+        localStorage.removeItem(STORAGE.current);
+      }
     }
+    this.saveConversations();
+    UI.renderConversations();
+    UI.renderMessages();
   },
 
   saveConversations() {
-    localStorage.setItem(
-      "conversations",
-      JSON.stringify(APP_STATE.conversations)
-    );
+    localStorage.setItem(STORAGE.conversations, JSON.stringify(APP_STATE.conversations));
   },
 };
 
-// ===========================
-// UI Rendering
-// ===========================
 const UI = {
-  showApiKeyModal() {
-    elements.apiKeyModal.classList.add("active");
+  showApiKeyModal(options = {}) {
+    const editing = Boolean(APP_STATE.apiKey) && options.editing;
+    elements.apiKeyModal.hidden = false;
+    document.getElementById("api-key-title").textContent = editing
+      ? "Update your API key"
+      : "Connect your API key";
+    elements.apiKeyCloseBtn.hidden = !editing;
+    elements.apiKeyCancelBtn.hidden = !editing;
+    elements.apiKeyInput.value = editing ? APP_STATE.apiKey : "";
+    elements.apiKeyInput.type = "password";
+    elements.toggleKeyVisibility.textContent = "Show";
+    elements.toggleKeyVisibility.setAttribute("aria-pressed", "false");
+    elements.apiKeyError.hidden = true;
+    elements.apiKeyInput.focus();
   },
 
   hideApiKeyModal() {
-    elements.apiKeyModal.classList.remove("active");
+    elements.apiKeyModal.hidden = true;
   },
 
   renderConversations() {
-    elements.conversationsList.innerHTML = "";
+    const list = elements.conversationsList;
+    list.innerHTML = "";
 
     if (APP_STATE.conversations.length === 0) {
-      elements.conversationsList.innerHTML = `
-                <div style="text-align: center; color: var(--text-tertiary); padding: var(--spacing-lg);">
-                    <p>No comparisons yet.</p>
-                    <p style="font-size: var(--font-size-sm); margin-top: var(--spacing-sm);">Select two models and start comparing!</p>
-                </div>
-            `;
+      list.innerHTML = `
+        <div class="empty-history">
+          <strong>No chats yet</strong>
+          Start a conversation and it will show up here.
+        </div>
+      `;
       return;
     }
 
     APP_STATE.conversations.forEach((conversation) => {
-      const conversationEl = document.createElement("div");
-      conversationEl.className = "conversation-item";
+      const item = document.createElement("div");
+      item.className = "conversation-item";
       if (conversation.id === APP_STATE.currentConversationId) {
-        conversationEl.classList.add("active");
+        item.classList.add("active");
       }
 
       const date = new Date(conversation.updatedAt);
-      const formattedDate = date.toLocaleDateString();
+      const prompts = conversation.messages.filter((message) => message.role === "user").length;
+      item.innerHTML = `
+        <button type="button" class="conversation-open">
+          <div class="conversation-title">${escapeHtml(conversation.title)}</div>
+          <div class="conversation-meta">
+            <span>${prompts} ${prompts === 1 ? "prompt" : "prompts"}</span>
+            <span>${escapeHtml(date.toLocaleDateString())}</span>
+          </div>
+        </button>
+        <button type="button" class="conversation-delete" aria-label="Delete conversation">×</button>
+      `;
 
-      conversationEl.innerHTML = `
-                <div class="conversation-title">${conversation.title}</div>
-                <div class="conversation-meta">
-                    <span>${conversation.messages.filter(m => m.role === 'user').length} prompts</span>
-                    <span>${formattedDate}</span>
-                </div>
-            `;
-
-      conversationEl.addEventListener("click", () => {
+      item.querySelector(".conversation-open").addEventListener("click", () => {
         ConversationManager.switchConversation(conversation.id);
       });
-
-      elements.conversationsList.appendChild(conversationEl);
+      item.querySelector(".conversation-delete").addEventListener("click", (event) => {
+        event.stopPropagation();
+        ConversationManager.deleteConversation(conversation.id);
+      });
+      list.appendChild(item);
     });
   },
 
   renderMessages() {
     const conversation = ConversationManager.getCurrentConversation();
-
     if (!conversation || conversation.messages.length === 0) {
-      // Show welcome screens
       this.showWelcomeScreens();
       return;
     }
 
-    if (APP_STATE.chatMode === 'single') {
-      // Single mode rendering
-      if (!elements.messagesContainerSingle) return;
-      elements.messagesContainerSingle.innerHTML = "";
-      
-      conversation.messages.forEach((message) => {
-        // In single mode, show user messages and assistant messages from single mode or panel A
-        if (message.role === "user" || message.panel === 'single' || message.panel === 'A') {
-          const messageEl = this.createMessageElement(message, "single");
-          elements.messagesContainerSingle.appendChild(messageEl);
-        }
-      });
-    } else {
-      // Compare mode rendering
-      if (elements.messagesContainerA) elements.messagesContainerA.innerHTML = "";
-      if (elements.messagesContainerB) elements.messagesContainerB.innerHTML = "";
-
-      conversation.messages.forEach((message) => {
+    if (APP_STATE.chatMode === "single") {
+      const container = elements.messagesContainerSingle;
+      container.innerHTML = `<div class="thread"></div>`;
+      const thread = container.firstElementChild;
+      const messages = conversation.messages;
+      for (let index = 0; index < messages.length; index += 1) {
+        const message = messages[index];
         if (message.role === "user") {
-          // User messages appear in both panels
-          if (elements.messagesContainerA) {
-            const messageElA = this.createMessageElement(message, "A");
-            elements.messagesContainerA.appendChild(messageElA);
+          thread.appendChild(this.createMessageElement(message));
+          const replies = [];
+          let next = index + 1;
+          while (next < messages.length && messages[next].role !== "user") {
+            replies.push(messages[next]);
+            next += 1;
           }
-          if (elements.messagesContainerB) {
-            const messageElB = this.createMessageElement(message, "B");
-            elements.messagesContainerB.appendChild(messageElB);
-          }
-        } else if (message.panel === "A" && elements.messagesContainerA) {
-          const messageEl = this.createMessageElement(message, "A");
-          elements.messagesContainerA.appendChild(messageEl);
-        } else if (message.panel === "B" && elements.messagesContainerB) {
-          const messageEl = this.createMessageElement(message, "B");
-          elements.messagesContainerB.appendChild(messageEl);
+          const chosen =
+            replies.find((reply) => reply.panel === "single") ||
+            replies.find((reply) => reply.panel === "A");
+          if (chosen) thread.appendChild(this.createMessageElement(chosen));
+          index = next - 1;
+        } else if (message.panel === "single" || message.panel === "A") {
+          thread.appendChild(this.createMessageElement(message));
         }
-      });
+      }
+    } else {
+      this.renderComparePanel(elements.messagesContainerA, conversation, "A");
+      this.renderComparePanel(elements.messagesContainerB, conversation, "B");
     }
 
+    this.enhanceRenderedMessages();
     this.scrollToBottom();
   },
 
-  showWelcomeScreens() {
-    if (APP_STATE.chatMode === 'single') {
-      if (elements.messagesContainerSingle) {
-        elements.messagesContainerSingle.innerHTML = `
-          <div class="welcome-screen">
-            <h2>Welcome to OpenRouter AI Chat! 🚀</h2>
-            <p>Select a model above and start chatting with AI.</p>
-            <div class="feature-grid">
-              <div class="feature-card">
-                <span class="feature-icon">🤖</span>
-                <h3>Multiple Models</h3>
-                <p>Access free and paid AI models</p>
-              </div>
-              <div class="feature-card">
-                <span class="feature-icon">💾</span>
-                <h3>Save History</h3>
-                <p>All chats saved locally</p>
-              </div>
-              <div class="feature-card">
-                <span class="feature-icon">⚡</span>
-                <h3>Fast & Simple</h3>
-                <p>Clean interface, no signup</p>
-              </div>
-            </div>
-          </div>
-        `;
+  renderComparePanel(container, conversation, panel) {
+    if (!container) return;
+    container.innerHTML = `<div class="thread"></div>`;
+    const thread = container.firstElementChild;
+    conversation.messages.forEach((message) => {
+      if (message.role === "user" || message.panel === panel) {
+        thread.appendChild(this.createMessageElement(message));
       }
-      return;
-    }
-    
-    // Compare mode welcome screens
-    if (elements.messagesContainerA) {
-      elements.messagesContainerA.innerHTML = `
-      <div class="welcome-screen">
-        <h2>Compare AI Models! 🔄</h2>
-        <p>Select two models above and start chatting to compare their responses side-by-side.</p>
-        <div class="feature-grid">
-          <div class="feature-card">
-            <span class="feature-icon">⚖️</span>
-            <h3>Side-by-Side</h3>
-            <p>Compare responses in real-time</p>
-          </div>
-          <div class="feature-card">
-            <span class="feature-icon">🚀</span>
-            <h3>Parallel Requests</h3>
-            <p>Both models respond simultaneously</p>
-          </div>
-          <div class="feature-card">
-            <span class="feature-icon">💾</span>
-            <h3>Save History</h3>
-            <p>All comparisons saved locally</p>
-          </div>
-        </div>
-      </div>
-    `;
-    }
-    
-    if (elements.messagesContainerB) {
-      elements.messagesContainerB.innerHTML = `
-      <div class="welcome-screen">
-        <h2>Ready to Compare! ⚡</h2>
-        <p>Type a message below to see how different AI models respond.</p>
-        <div class="feature-grid">
-          <div class="feature-card">
-            <span class="feature-icon">🤖</span>
-            <h3>Free Models</h3>
-            <p>Access all OpenRouter free models</p>
-          </div>
-          <div class="feature-card">
-            <span class="feature-icon">🎯</span>
-            <h3>Find the Best</h3>
-            <p>Discover which model suits your needs</p>
-          </div>
-          <div class="feature-card">
-            <span class="feature-icon">⚡</span>
-            <h3>Fast & Simple</h3>
-            <p>Clean interface, no signup required</p>
-          </div>
-        </div>
-      </div>
-    `;
-    }
+    });
   },
 
-  createMessageElement(message, panel) {
-    const messageEl = document.createElement("div");
-    messageEl.className = `message ${message.role}`;
+  showWelcomeScreens() {
+    const single = welcomeMarkup(
+      "Chat with one model",
+      "Pick a model above, then ask a question. History stays in this browser."
+    );
+    const compareA = welcomeMarkup(
+      "Compare two models",
+      "Choose Model A and Model B, then send one prompt to both."
+    );
+    const compareB = welcomeMarkup(
+      "Second response lands here",
+      "Model B answers the same prompt so you can compare quality, speed, and cost."
+    );
 
-    const avatar = message.role === "user" ? "👤" : "🤖";
-    
-    // Build metrics HTML if available
-    let metricsHtml = '';
-    if (message.role === 'assistant' && message.metrics) {
-      const m = message.metrics;
+    if (APP_STATE.chatMode === "single") {
+      elements.messagesContainerSingle.innerHTML = single;
+    } else {
+      elements.messagesContainerA.innerHTML = compareA;
+      elements.messagesContainerB.innerHTML = compareB;
+    }
+    this.bindPromptChips();
+  },
+
+  bindPromptChips() {
+    document.querySelectorAll(".prompt-chip").forEach((chip) => {
+      chip.addEventListener("click", () => {
+        elements.messageInput.value = chip.dataset.prompt || "";
+        handleTextareaInput();
+        elements.messageInput.focus();
+      });
+    });
+  },
+
+  createMessageElement(message) {
+    const messageEl = document.createElement("article");
+    const isError = message.role === "assistant" && String(message.content).startsWith("❌ Error:");
+    messageEl.className = `message ${message.role}${isError ? " error" : ""}`;
+
+    const who = message.role === "user" ? "You" : "Assistant";
+    let body;
+    if (message.role === "user") {
+      body = `<div class="message-body">${escapeHtml(message.content)}</div>`;
+    } else if (isError) {
+      body = `<div class="message-body">${escapeHtml(String(message.content).replace(/^❌ Error:\s*/, ""))}</div>`;
+    } else {
+      body = `<div class="message-body md">${this.formatMessageContent(message.content)}</div>`;
+    }
+
+    let metricsHtml = "";
+    if (message.role === "assistant" && message.metrics) {
+      const metrics = message.metrics;
       metricsHtml = `
         <div class="message-metrics">
-          <span class="metric">⏱️ ${m.timeElapsed}s</span>
-          <span class="metric">📝 ${m.wordCount} words</span>
-          <span class="metric">🔤 ${m.tokenCount} tokens</span>
-          <span class="metric">💰 $${m.cost}</span>
+          <span class="metric">${escapeHtml(metrics.timeElapsed)}s</span>
+          <span class="metric">${escapeHtml(metrics.wordCount)} words</span>
+          <span class="metric">${escapeHtml(metrics.tokenCount)} tokens</span>
+          <span class="metric">${escapeHtml(formatCost(metrics.cost))}</span>
         </div>
       `;
     }
 
-    messageEl.innerHTML = `
-            <div class="message-avatar">${avatar}</div>
-            <div class="message-content">
-              ${this.formatMessageContent(message.content)}
-              ${metricsHtml}
-            </div>
-        `;
+    const copy =
+      message.role === "assistant" && !isError
+        ? `<div class="message-actions"><button type="button" class="copy-btn" data-copy>Copy</button></div>`
+        : "";
 
+    messageEl.innerHTML = `
+      <div class="message-meta"><span>${who}</span></div>
+      ${body}
+      ${metricsHtml}
+      ${copy}
+    `;
+    messageEl.dataset.raw = message.content;
     return messageEl;
   },
 
   formatMessageContent(content) {
-    // Comprehensive markdown formatting
-    let formatted = content;
+    const source = String(content ?? "");
+    const fences = [];
+    let text = source.replace(/```([^\n`]*)\n?([\s\S]*?)```/g, (_, lang, code) => {
+      const token = `@@FENCE${fences.length}@@`;
+      fences.push({ lang: (lang || "").trim(), code });
+      return token;
+    });
 
-    // Escape HTML to prevent XSS
-    formatted = formatted
-      .replace(/&/g, '&amp;')
-      .replace(/</g, '&lt;')
-      .replace(/>/g, '&gt;');
+    text = escapeHtml(text);
 
-    // Code blocks with syntax highlighting hint
-    formatted = formatted.replace(
-      /```(\w+)?\n([\s\S]*?)```/g,
-      '<pre class="code-block"><code class="language-$1">$2</code></pre>'
-    );
+    const inlines = [];
+    text = text.replace(/`([^`]+)`/g, (_, code) => {
+      const token = `@@INLINE${inlines.length}@@`;
+      inlines.push(code);
+      return token;
+    });
 
-    // Inline code (must come after code blocks)
-    formatted = formatted.replace(/`([^`]+)`/g, '<code class="inline-code">$1</code>');
+    text = text.replace(/(?:^|\n)((?:\|[^\n]+\|(?:\n|$))+)/g, (match, tableContent) => {
+      const rows = tableContent.trim().split("\n").filter(Boolean);
+      if (rows.length < 2) return match;
+      const parsed = rows.map((row) =>
+        row
+          .replace(/^\|/, "")
+          .replace(/\|$/, "")
+          .split("|")
+          .map((cell) => cell.trim())
+      );
+      const separator = parsed[1] && parsed[1].every((cell) => /^:?-{3,}:?$/.test(cell));
+      if (!separator) return match;
 
-    // Tables - detect and format markdown tables
-    formatted = formatted.replace(
-      /(?:^|\n)((?:\|[^\n]+\|\n)+)/g,
-      (match, tableContent) => {
-        const rows = tableContent.trim().split('\n');
-        let tableHtml = '<table class="md-table">';
-        
-        rows.forEach((row, index) => {
-          // Skip separator row (|---|---|)
-          if (row.match(/^\|[\s\-:]+\|$/)) return;
-          
-          const cells = row.split('|').filter(cell => cell.trim() !== '');
-          const tag = index === 0 ? 'th' : 'td';
-          const rowTag = index === 0 ? 'thead' : (index === 1 ? 'tbody' : '');
-          
-          if (index === 0) tableHtml += '<thead>';
-          if (index === 1) tableHtml += '</thead><tbody>';
-          
-          tableHtml += '<tr>';
-          cells.forEach(cell => {
-            tableHtml += `<${tag}>${cell.trim()}</${tag}>`;
-          });
-          tableHtml += '</tr>';
+      let html = "<table><thead><tr>";
+      parsed[0].forEach((cell) => {
+        html += `<th>${cell}</th>`;
+      });
+      html += "</tr></thead><tbody>";
+      parsed.slice(2).forEach((cells) => {
+        html += "<tr>";
+        cells.forEach((cell) => {
+          html += `<td>${cell}</td>`;
         });
-        
-        tableHtml += '</tbody></table>';
-        return tableHtml;
-      }
-    );
+        html += "</tr>";
+      });
+      html += "</tbody></table>";
+      return `\n${html}\n`;
+    });
 
-    // Headers (h1-h6) - must be at start of line
-    formatted = formatted.replace(/^###### (.+)$/gm, '<h6>$1</h6>');
-    formatted = formatted.replace(/^##### (.+)$/gm, '<h5>$1</h5>');
-    formatted = formatted.replace(/^#### (.+)$/gm, '<h4>$1</h4>');
-    formatted = formatted.replace(/^### (.+)$/gm, '<h3>$1</h3>');
-    formatted = formatted.replace(/^## (.+)$/gm, '<h2>$1</h2>');
-    formatted = formatted.replace(/^# (.+)$/gm, '<h1>$1</h1>');
+    text = text.replace(/^###### (.+)$/gm, "<h4>$1</h4>");
+    text = text.replace(/^##### (.+)$/gm, "<h4>$1</h4>");
+    text = text.replace(/^#### (.+)$/gm, "<h4>$1</h4>");
+    text = text.replace(/^### (.+)$/gm, "<h3>$1</h3>");
+    text = text.replace(/^## (.+)$/gm, "<h2>$1</h2>");
+    text = text.replace(/^# (.+)$/gm, "<h1>$1</h1>");
+    text = text.replace(/^---+$/gm, "<hr>");
+    text = text.replace(/^&gt; (.+)$/gm, "<blockquote>$1</blockquote>");
+    text = text.replace(/(?:<blockquote>.*<\/blockquote>\n?)+/g, (block) => block);
 
-    // Horizontal rule
-    formatted = formatted.replace(/^---+$/gm, '<hr>');
+    text = text.replace(/^[\*\-] (.+)$/gm, "<li data-list=\"ul\">$1</li>");
+    text = text.replace(/((?:<li data-list="ul">.*<\/li>\n?)+)/g, "<ul>$1</ul>");
+    text = text.replace(/^\d+\. (.+)$/gm, "<li data-list=\"ol\">$1</li>");
+    text = text.replace(/((?:<li data-list="ol">.*<\/li>\n?)+)/g, "<ol>$1</ol>");
 
-    // Blockquotes
-    formatted = formatted.replace(/^> (.+)$/gm, '<blockquote>$1</blockquote>');
+    text = text.replace(/\[([^\]]+)\]\(([^)]+)\)/g, (_, label, url) => {
+      const href = safeUrl(url.replace(/&amp;/g, "&"));
+      if (!href) return label;
+      return `<a href="${escapeHtml(href)}" target="_blank" rel="noopener noreferrer">${label}</a>`;
+    });
 
-    // Unordered lists
-    formatted = formatted.replace(/^[\*\-] (.+)$/gm, '<li class="ul-item">$1</li>');
-    formatted = formatted.replace(/((?:<li class="ul-item">.*<\/li>\n?)+)/g, '<ul>$1</ul>');
+    text = text.replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>");
+    text = text.replace(/__(.+?)__/g, "<strong>$1</strong>");
+    text = text.replace(/~~(.+?)~~/g, "<del>$1</del>");
+    text = text.replace(/(^|[^\*])\*([^*\n]+)\*(?!\*)/g, "$1<em>$2</em>");
+    text = text.replace(/(^|[^\w])_([^_\n]+)_(?!\w)/g, "$1<em>$2</em>");
 
-    // Ordered lists
-    formatted = formatted.replace(/^\d+\. (.+)$/gm, '<li class="ol-item">$1</li>');
-    formatted = formatted.replace(/((?:<li class="ol-item">.*<\/li>\n?)+)/g, '<ol>$1</ol>');
+    inlines.forEach((code, index) => {
+      text = text.replace(`@@INLINE${index}@@`, () => `<code>${code}</code>`);
+    });
 
-    // Links [text](url)
-    formatted = formatted.replace(
-      /\[([^\]]+)\]\(([^)]+)\)/g,
-      '<a href="$2" target="_blank" rel="noopener">$1</a>'
-    );
+    fences.forEach((fence, index) => {
+      const lang = fence.lang || "code";
+      const html = `<div class="code-wrap"><div class="code-bar"><span>${escapeHtml(lang)}</span><button type="button" class="code-copy" data-copy-code>Copy</button></div><pre><code>${escapeHtml(fence.code.replace(/\n$/, ""))}</code></pre></div>`;
+      text = text.replace(`@@FENCE${index}@@`, () => html);
+    });
 
-    // Bold **text** or __text__
-    formatted = formatted.replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>');
-    formatted = formatted.replace(/__(.+?)__/g, '<strong>$1</strong>');
+    text = text
+      .split(/\n{2,}/)
+      .map((block) => {
+        const trimmed = block.trim();
+        if (!trimmed) return "";
+        if (
+          /^<(h[1-4]|ul|ol|table|blockquote|hr|pre|div)/.test(trimmed) ||
+          trimmed.includes('<div class="code-wrap">')
+        ) {
+          return trimmed.replace(/\n/g, "");
+        }
+        return `<p>${trimmed.replace(/\n/g, "<br>")}</p>`;
+      })
+      .join("");
 
-    // Italic *text* or _text_
-    formatted = formatted.replace(/\*([^*]+)\*/g, '<em>$1</em>');
-    formatted = formatted.replace(/_([^_]+)_/g, '<em>$1</em>');
-
-    // Strikethrough ~~text~~
-    formatted = formatted.replace(/~~(.+?)~~/g, '<del>$1</del>');
-
-    // Line breaks (but not inside pre/code blocks)
-    formatted = formatted.replace(/\n/g, '<br>');
-    
-    // Clean up extra <br> after block elements
-    formatted = formatted.replace(/<\/(h[1-6]|p|ul|ol|li|blockquote|table|pre|hr)><br>/g, '</$1>');
-    formatted = formatted.replace(/<(hr)><br>/g, '<$1>');
-
-    return formatted;
+    return text;
   },
 
-  addTypingIndicator(panel) {
-    let container;
-    if (panel === 'single') {
-      container = elements.messagesContainerSingle;
-    } else if (panel === 'A') {
-      container = elements.messagesContainerA;
-    } else {
-      container = elements.messagesContainerB;
-    }
-    if (!container) return;
-    
-    const typingEl = document.createElement("div");
-    typingEl.className = "message assistant";
-    typingEl.id = `typing-indicator-${panel}`;
-    typingEl.innerHTML = `
-            <div class="message-avatar">🤖</div>
-            <div class="message-content">
-                <div class="typing-indicator">
-                    <div class="typing-dot"></div>
-                    <div class="typing-dot"></div>
-                    <div class="typing-dot"></div>
-                </div>
-            </div>
-        `;
-
-    container.appendChild(typingEl);
-    this.scrollToBottom();
+  enhanceRenderedMessages() {
+    document.querySelectorAll("[data-copy]").forEach((button) => {
+      button.addEventListener("click", async () => {
+        const raw = button.closest(".message")?.dataset.raw || "";
+        await copyText(raw, button);
+      });
+    });
+    document.querySelectorAll("[data-copy-code]").forEach((button) => {
+      button.addEventListener("click", async () => {
+        const code = button.closest(".code-wrap")?.querySelector("code")?.textContent || "";
+        await copyText(code, button);
+      });
+    });
   },
 
-  removeTypingIndicator(panel) {
-    const typingEl = document.getElementById(`typing-indicator-${panel}`);
-    if (typingEl) {
-      typingEl.remove();
-    }
-  },
-  
-  // Streaming message helpers
   addStreamingMessage(id, panel) {
-    let container;
-    if (panel === 'single') {
-      container = elements.messagesContainerSingle;
-    } else if (panel === 'A') {
-      container = elements.messagesContainerA;
-    } else {
-      container = elements.messagesContainerB;
-    }
+    const container = containerFor(panel);
     if (!container) return;
-    
-    const messageEl = document.createElement("div");
+    if (!container.querySelector(".thread")) {
+      container.innerHTML = `<div class="thread"></div>`;
+    }
+    const messageEl = document.createElement("article");
     messageEl.className = "message assistant streaming";
     messageEl.id = id;
     messageEl.innerHTML = `
-      <div class="message-avatar">🤖</div>
-      <div class="message-content">
-        <span class="streaming-content"></span><span class="streaming-cursor">▊</span>
-      </div>
+      <div class="message-meta"><span>Assistant</span></div>
+      <div class="message-body md"><span class="streaming-content"></span><span class="stream-caret" aria-hidden="true"></span></div>
     `;
-    
-    container.appendChild(messageEl);
+    container.querySelector(".thread").appendChild(messageEl);
     this.scrollToBottom();
   },
-  
+
   updateStreamingMessage(id, content) {
-    const msgEl = document.getElementById(id);
-    if (!msgEl) return;
-    
-    const contentEl = msgEl.querySelector('.streaming-content');
-    if (contentEl) {
-      contentEl.innerHTML = this.formatMessageContent(content);
-    }
+    const messageEl = document.getElementById(id);
+    if (!messageEl) return;
+    const contentEl = messageEl.querySelector(".streaming-content");
+    if (contentEl) contentEl.innerHTML = this.formatMessageContent(content);
     this.scrollToBottom();
   },
-  
+
   removeStreamingMessage(id) {
-    const msgEl = document.getElementById(id);
-    if (msgEl) {
-      msgEl.remove();
-    }
+    document.getElementById(id)?.remove();
   },
 
   scrollToBottom() {
-    if (APP_STATE.chatMode === 'single') {
-      if (elements.messagesContainerSingle) {
-        elements.messagesContainerSingle.scrollTop = elements.messagesContainerSingle.scrollHeight;
-      }
-    } else {
-      if (elements.messagesContainerA) {
-        elements.messagesContainerA.scrollTop = elements.messagesContainerA.scrollHeight;
-      }
-      if (elements.messagesContainerB) {
-        elements.messagesContainerB.scrollTop = elements.messagesContainerB.scrollHeight;
-      }
-    }
+    const containers =
+      APP_STATE.chatMode === "single"
+        ? [elements.messagesContainerSingle]
+        : [elements.messagesContainerA, elements.messagesContainerB];
+    containers.forEach((container) => {
+      if (container) container.scrollTop = container.scrollHeight;
+    });
   },
 
   async loadModels() {
+    const generation = (APP_STATE.modelLoadGeneration || 0) + 1;
+    APP_STATE.modelLoadGeneration = generation;
+    APP_STATE.modelsStatus = "loading";
+    this.refreshPickers();
     try {
-      // Set loading state on all model selectors
-      if (elements.modelSelectorSingle) {
-        elements.modelSelectorSingle.innerHTML = '<option value="">Loading models...</option>';
-      }
-      if (elements.modelSelectorA) {
-        elements.modelSelectorA.innerHTML = '<option value="">Loading models...</option>';
-      }
-      if (elements.modelSelectorB) {
-        elements.modelSelectorB.innerHTML = '<option value="">Loading models...</option>';
-      }
-
-      // Fetch all models
-      const allModels = await OpenRouterAPI.fetchAllModels();
-      APP_STATE.allModels = allModels;
-      
-      // Apply filter
+      const models = await OpenRouterAPI.fetchAllModels();
+      if (generation !== APP_STATE.modelLoadGeneration) return;
+      APP_STATE.allModels = models;
+      APP_STATE.modelsStatus = "ready";
       this.applyModelFilter();
     } catch (error) {
+      if (generation !== APP_STATE.modelLoadGeneration) return;
       console.error("Error loading models:", error);
-      if (elements.modelSelectorSingle) {
-        elements.modelSelectorSingle.innerHTML = '<option value="">Error loading models</option>';
-      }
-      if (elements.modelSelectorA) {
-        elements.modelSelectorA.innerHTML = '<option value="">Error loading models</option>';
-      }
-      if (elements.modelSelectorB) {
-        elements.modelSelectorB.innerHTML = '<option value="">Error loading models</option>';
-      }
-      this.showError("Failed to load models. Please check your API key.");
+      APP_STATE.modelsStatus = "error";
+      this.refreshPickers();
+      this.showError("Failed to load models. Check the connection and API key.");
     }
   },
-  
+
   applyModelFilter() {
     const models = OpenRouterAPI.filterModels(APP_STATE.allModels, APP_STATE.modelFilter);
     APP_STATE.availableModels = models;
-    
-    // Sort models alphabetically by name
-    const sortedModels = [...models].sort((a, b) => {
-      const nameA = (a.name || a.id).toLowerCase();
-      const nameB = (b.name || b.id).toLowerCase();
-      return nameA.localeCompare(nameB);
-    });
-    
-    // Store sorted models for filtering
-    APP_STATE.sortedModels = sortedModels;
-    
-    // Populate all dropdown lists
-    this.populateDropdownList(elements.dropdownListSingle, sortedModels, 'single');
-    this.populateDropdownList(elements.dropdownListA, sortedModels, 'A');
-    this.populateDropdownList(elements.dropdownListB, sortedModels, 'B');
-    
-    if (models.length === 0) {
-      const filterLabels = { free: 'free', paid: 'paid', all: '' };
-      const msg = `No ${filterLabels[APP_STATE.modelFilter]} models available`;
-      if (elements.modelSelectorSingle) elements.modelSelectorSingle.placeholder = msg;
-      if (elements.modelSelectorA) elements.modelSelectorA.placeholder = msg;
-      if (elements.modelSelectorB) elements.modelSelectorB.placeholder = msg;
-      return;
+
+    const sorted = [...models].sort((a, b) =>
+      (a.name || a.id).localeCompare(b.name || b.id)
+    );
+    APP_STATE.sortedModels = sorted;
+
+    const ids = new Set(sorted.map((model) => model.id));
+    if (!ids.has(APP_STATE.selectedModelSingle) && sorted[0]) {
+      setSelectedId("single", preferredModel(sorted, "openrouter/free") || sorted[0].id);
     }
-    
-    // Helper to get model name by ID
-    const getModelName = (modelId) => {
-      const model = sortedModels.find(m => m.id === modelId);
-      return model ? (model.name || model.id) : modelId;
-    };
-    
-    // Restore selections or set defaults
-    // Single mode
-    if (APP_STATE.selectedModelSingle && models.find(m => m.id === APP_STATE.selectedModelSingle)) {
-      if (elements.modelSelectorSingle) elements.modelSelectorSingle.value = getModelName(APP_STATE.selectedModelSingle);
-    } else if (sortedModels.length > 0) {
-      APP_STATE.selectedModelSingle = sortedModels[0].id;
-      localStorage.setItem("selected_model_single", APP_STATE.selectedModelSingle);
-      if (elements.modelSelectorSingle) elements.modelSelectorSingle.value = getModelName(sortedModels[0].id);
+    if (!ids.has(APP_STATE.selectedModelA) && sorted[0]) {
+      setSelectedId("A", preferredModel(sorted, "openrouter/free") || sorted[0].id);
     }
-    
-    // Compare mode - Model A
-    if (APP_STATE.selectedModelA && models.find(m => m.id === APP_STATE.selectedModelA)) {
-      if (elements.modelSelectorA) elements.modelSelectorA.value = getModelName(APP_STATE.selectedModelA);
-    } else if (sortedModels.length > 0) {
-      APP_STATE.selectedModelA = sortedModels[0].id;
-      localStorage.setItem("selected_model_a", APP_STATE.selectedModelA);
-      if (elements.modelSelectorA) elements.modelSelectorA.value = getModelName(sortedModels[0].id);
+    if (!ids.has(APP_STATE.selectedModelB) && sorted[0]) {
+      const preferredB =
+        preferredModel(sorted, "google/gemma-4-26b-a4b-it:free") ||
+        preferredModel(sorted, "google/gemma-4-31b-it:free");
+      const fallbackId =
+        (preferredB && preferredB !== APP_STATE.selectedModelA && preferredB) ||
+        (sorted.find((model) => model.id !== APP_STATE.selectedModelA) || sorted[0]).id;
+      setSelectedId("B", fallbackId);
     }
-    
-    // Compare mode - Model B
-    if (APP_STATE.selectedModelB && models.find(m => m.id === APP_STATE.selectedModelB)) {
-      if (elements.modelSelectorB) elements.modelSelectorB.value = getModelName(APP_STATE.selectedModelB);
-    } else if (sortedModels.length > 0) {
-      const secondIdx = sortedModels.length > 1 ? 1 : 0;
-      APP_STATE.selectedModelB = sortedModels[secondIdx].id;
-      localStorage.setItem("selected_model_b", APP_STATE.selectedModelB);
-      if (elements.modelSelectorB) elements.modelSelectorB.value = getModelName(sortedModels[secondIdx].id);
-    }
-    
+
+    this.refreshPickers();
     this.updatePanelLabels();
   },
-  
-  populateDropdownList(listEl, models, selectorType) {
-    if (!listEl) return;
-    listEl.innerHTML = '';
-    
-    models.forEach(model => {
-      const item = document.createElement('div');
-      item.className = 'dropdown-item';
-      item.textContent = model.name || model.id;
-      item.dataset.modelId = model.id;
-      item.dataset.modelName = model.name || model.id;
-      
-      item.addEventListener('click', () => {
-        this.selectDropdownItem(selectorType, model.id, model.name || model.id);
-      });
-      
-      listEl.appendChild(item);
-    });
+
+  refreshPickers() {
+    ["single", "A", "B"].forEach((picker) => this.renderPicker(picker));
   },
-  
-  selectDropdownItem(selectorType, modelId, modelName) {
-    let input, listEl;
-    
-    if (selectorType === 'single') {
-      input = elements.modelSelectorSingle;
-      listEl = elements.dropdownListSingle;
-      APP_STATE.selectedModelSingle = modelId;
-      localStorage.setItem("selected_model_single", modelId);
-    } else if (selectorType === 'A') {
-      input = elements.modelSelectorA;
-      listEl = elements.dropdownListA;
-      APP_STATE.selectedModelA = modelId;
-      localStorage.setItem("selected_model_a", modelId);
-      this.updatePanelLabels();
+
+  renderPicker(picker) {
+    const ui = PICKERS[picker];
+    if (!ui) return;
+
+    const selected = modelById(selectedIdFor(picker));
+    const textEl = ui.trigger.querySelector(".model-trigger-text");
+    const metaEl = ui.trigger.querySelector(".model-trigger-meta");
+
+    if (APP_STATE.modelsStatus === "loading") {
+      textEl.textContent = "Loading models…";
+      metaEl.textContent = "";
+    } else if (APP_STATE.modelsStatus === "error") {
+      textEl.textContent = "Could not load models";
+      metaEl.textContent = "Retry in Settings";
+    } else if (!selected) {
+      textEl.textContent = APP_STATE.availableModels.length
+        ? "Select a model"
+        : `No ${APP_STATE.modelFilter === "all" ? "" : APP_STATE.modelFilter + " "}models`;
+      metaEl.textContent = "";
     } else {
-      input = elements.modelSelectorB;
-      listEl = elements.dropdownListB;
-      APP_STATE.selectedModelB = modelId;
-      localStorage.setItem("selected_model_b", modelId);
-      this.updatePanelLabels();
+      textEl.textContent = selected.name || selected.id;
+      metaEl.textContent = providerLabel(selected.id);
     }
-    
-    if (input) input.value = modelName;
-    if (listEl) listEl.classList.remove('open');
+
+    this.renderPickerList(picker);
   },
-  
-  filterDropdownList(selectorType, searchTerm) {
-    let listEl;
-    if (selectorType === 'single') listEl = elements.dropdownListSingle;
-    else if (selectorType === 'A') listEl = elements.dropdownListA;
-    else listEl = elements.dropdownListB;
-    
-    if (!listEl) return;
-    
-    const items = listEl.querySelectorAll('.dropdown-item');
-    const term = searchTerm.toLowerCase();
-    
-    items.forEach(item => {
-      const name = item.dataset.modelName.toLowerCase();
-      item.style.display = name.includes(term) ? 'block' : 'none';
+
+  renderPickerList(picker) {
+    const ui = PICKERS[picker];
+    const query = (APP_STATE.pickerQuery[picker] || "").trim().toLowerCase();
+    const selected = selectedIdFor(picker);
+    const models = (APP_STATE.sortedModels || APP_STATE.availableModels).filter((model) => {
+      if (!query) return true;
+      const haystack = `${model.name || ""} ${model.id} ${providerLabel(model.id)}`.toLowerCase();
+      return haystack.includes(query);
+    });
+
+    if (APP_STATE.modelsStatus === "loading") {
+      ui.list.innerHTML = `<div class="model-empty">Loading the model catalog…</div>`;
+      return;
+    }
+    if (!models.length) {
+      ui.list.innerHTML = `<div class="model-empty">No models match this search and filter.</div>`;
+      return;
+    }
+
+    const groups = new Map();
+    models.forEach((model) => {
+      const label = providerLabel(model.id);
+      if (!groups.has(label)) groups.set(label, []);
+      groups.get(label).push(model);
+    });
+
+    const labels = [...groups.keys()].sort((a, b) => {
+      const ai = PROVIDER_ORDER.indexOf(a);
+      const bi = PROVIDER_ORDER.indexOf(b);
+      if (ai !== -1 || bi !== -1) {
+        return (ai === -1 ? 999 : ai) - (bi === -1 ? 999 : bi);
+      }
+      return a.localeCompare(b);
+    });
+
+    ui.list.innerHTML = labels
+      .map((label) => {
+        const items = groups
+          .get(label)
+          .map((model) => {
+            const free = isFreeModel(model);
+            return `
+              <button
+                type="button"
+                class="model-option${model.id === selected ? " selected" : ""}"
+                role="option"
+                aria-selected="${model.id === selected}"
+                data-model-id="${escapeHtml(model.id)}"
+              >
+                <span class="model-option-name">${escapeHtml(model.name || model.id)}</span>
+                <span class="model-option-side">
+                  <span class="badge ${free ? "badge-free" : "badge-paid"}">${free ? "Free" : "Paid"}</span>
+                  <span>${escapeHtml(formatContext(model.context_length))}</span>
+                </span>
+                <span class="model-option-id">${escapeHtml(model.id)}</span>
+              </button>
+            `;
+          })
+          .join("");
+        return `
+          <div class="provider-group">
+            <div class="provider-heading">
+              <span>${escapeHtml(label)}</span>
+              <span>${groups.get(label).length}</span>
+            </div>
+            ${items}
+          </div>
+        `;
+      })
+      .join("");
+
+    ui.list.querySelectorAll(".model-option").forEach((option) => {
+      option.addEventListener("click", () => {
+        setSelectedId(picker, option.dataset.modelId);
+        this.closePicker(picker);
+        this.refreshPickers();
+        this.updatePanelLabels();
+        ui.trigger.focus();
+      });
     });
   },
-  
-  // Helper to get model ID from input value (model name)
-  getModelIdFromName(modelName) {
-    const model = APP_STATE.availableModels.find(m => 
-      (m.name || m.id).toLowerCase() === modelName.toLowerCase()
-    );
-    return model ? model.id : null;
+
+  openPicker(picker) {
+    this.closeAllPickers();
+    const ui = PICKERS[picker];
+    ui.root.classList.add("open");
+    ui.panel.hidden = false;
+    ui.trigger.setAttribute("aria-expanded", "true");
+    APP_STATE.pickerQuery[picker] = "";
+    ui.search.value = "";
+    this.renderPickerList(picker);
+    ui.search.focus();
   },
-  
+
+  closePicker(picker) {
+    const ui = PICKERS[picker];
+    ui.root.classList.remove("open");
+    ui.panel.hidden = true;
+    ui.trigger.setAttribute("aria-expanded", "false");
+  },
+
+  closeAllPickers() {
+    ["single", "A", "B"].forEach((picker) => this.closePicker(picker));
+  },
+
   updateChatMode() {
-    const isSingle = APP_STATE.chatMode === 'single';
-    
-    // Toggle UI elements
-    if (elements.singleModelSelector) {
-      elements.singleModelSelector.style.display = isSingle ? 'flex' : 'none';
-    }
-    if (elements.dualModelSelectors) {
-      elements.dualModelSelectors.style.display = isSingle ? 'none' : 'flex';
-    }
-    if (elements.singleChatContainer) {
-      elements.singleChatContainer.style.display = isSingle ? 'flex' : 'none';
-    }
-    if (elements.comparisonContainer) {
-      elements.comparisonContainer.style.display = isSingle ? 'none' : 'flex';
-    }
-    
-    // Update toggle button states
-    if (elements.chatModeToggle) {
-      elements.chatModeToggle.querySelectorAll('.toggle-btn').forEach(btn => {
-        btn.classList.toggle('active', btn.dataset.mode === APP_STATE.chatMode);
-      });
-    }
-    
-    // Render messages for current mode
+    const isSingle = APP_STATE.chatMode === "single";
+    elements.singleModelSelector.hidden = !isSingle;
+    elements.dualModelSelectors.hidden = isSingle;
+    elements.singleChatContainer.hidden = !isSingle;
+    elements.comparisonContainer.hidden = isSingle;
+
+    elements.chatModeToggle.querySelectorAll(".segment").forEach((button) => {
+      const active = button.dataset.mode === APP_STATE.chatMode;
+      button.classList.toggle("active", active);
+      button.setAttribute("aria-checked", String(active));
+    });
+
     this.renderMessages();
   },
-  
+
   updatePanelLabels() {
-    if (elements.panelAModelName) {
-      const modelA = APP_STATE.availableModels.find(m => m.id === APP_STATE.selectedModelA);
-      elements.panelAModelName.textContent = modelA ? (modelA.name || modelA.id) : "Select a model";
-    }
-    if (elements.panelBModelName) {
-      const modelB = APP_STATE.availableModels.find(m => m.id === APP_STATE.selectedModelB);
-      elements.panelBModelName.textContent = modelB ? (modelB.name || modelB.id) : "Select a model";
-    }
+    const modelA = modelById(APP_STATE.selectedModelA);
+    const modelB = modelById(APP_STATE.selectedModelB);
+    elements.panelAModelName.textContent = modelA ? modelA.name || modelA.id : "Select a model";
+    elements.panelBModelName.textContent = modelB ? modelB.name || modelB.id : "Select a model";
   },
 
   showError(message) {
-    const errorEl = document.createElement("div");
-    errorEl.style.cssText = `
-            position: fixed;
-            top: 20px;
-            right: 20px;
-            background: linear-gradient(135deg, #ef4444, #dc2626);
-            color: white;
-            padding: 1rem 1.5rem;
-            border-radius: 12px;
-            box-shadow: 0 8px 32px rgba(0, 0, 0, 0.5);
-            z-index: 10000;
-            animation: slideIn 0.3s ease;
-            max-width: 400px;
-        `;
-    errorEl.textContent = message;
-
-    document.body.appendChild(errorEl);
-
-    setTimeout(() => {
-      errorEl.style.animation = "slideOut 0.3s ease";
-      setTimeout(() => errorEl.remove(), 300);
-    }, 4000);
+    this.toast(message, "error");
   },
-  
+
   showSuccess(message) {
-    const successEl = document.createElement("div");
-    successEl.style.cssText = `
-            position: fixed;
-            top: 20px;
-            right: 20px;
-            background: linear-gradient(135deg, #22c55e, #16a34a);
-            color: white;
-            padding: 1rem 1.5rem;
-            border-radius: 12px;
-            box-shadow: 0 8px 32px rgba(0, 0, 0, 0.5);
-            z-index: 10000;
-            animation: slideIn 0.3s ease;
-            max-width: 400px;
-        `;
-    successEl.textContent = message;
+    this.toast(message, "success");
+  },
 
-    document.body.appendChild(successEl);
-
-    setTimeout(() => {
-      successEl.style.animation = "slideOut 0.3s ease";
-      setTimeout(() => successEl.remove(), 300);
-    }, 3000);
+  toast(message, kind) {
+    const toast = document.createElement("div");
+    toast.className = `toast ${kind || ""}`;
+    toast.textContent = message;
+    elements.toastRegion.appendChild(toast);
+    setTimeout(() => toast.remove(), 4200);
   },
 };
 
-// ===========================
-// Event Handlers
-// ===========================
-async function handleSendMessage() {
-  const messageText = elements.messageInput.value.trim();
+function welcomeMarkup(title, lead) {
+  return `
+    <div class="welcome">
+      <h2>${title}</h2>
+      <p>${lead}</p>
+      <div class="prompt-list">
+        <button type="button" class="prompt-chip" data-prompt="Explain this concept in plain language, then give a short example.">
+          <strong>Explain a concept</strong>
+          <span>Plain language, then a short example</span>
+        </button>
+        <button type="button" class="prompt-chip" data-prompt="Compare the tradeoffs of two approaches and recommend one.">
+          <strong>Compare tradeoffs</strong>
+          <span>Useful for checking how a model reasons</span>
+        </button>
+        <button type="button" class="prompt-chip" data-prompt="Write a small JavaScript function with comments, then show sample output.">
+          <strong>Write a code sample</strong>
+          <span>Checks formatting, code blocks, and copy</span>
+        </button>
+      </div>
+    </div>
+  `;
+}
 
+function containerFor(panel) {
+  if (panel === "single") return elements.messagesContainerSingle;
+  if (panel === "A") return elements.messagesContainerA;
+  return elements.messagesContainerB;
+}
+
+function preferredModel(models, id) {
+  return models.some((model) => model.id === id) ? id : "";
+}
+
+async function copyText(text, button) {
+  try {
+    await navigator.clipboard.writeText(text);
+    const original = button.textContent;
+    button.textContent = "Copied";
+    setTimeout(() => {
+      button.textContent = original;
+    }, 1200);
+  } catch (error) {
+    UI.showError("Could not copy to the clipboard.");
+  }
+}
+
+function calculateMetrics(response, modelId, promptText) {
+  const content = response.content || "";
+  const wordCount = content.trim().split(/\s+/).filter(Boolean).length;
+  const tokenCount = response.usage?.completion_tokens || Math.ceil(content.length / 4);
+  const promptTokens = response.usage?.prompt_tokens || Math.ceil(promptText.length / 4);
+  const pricing = OpenRouterAPI.getModelPricing(modelId);
+  const cost = (promptTokens * pricing.prompt + tokenCount * pricing.completion).toFixed(6);
+  return {
+    timeElapsed: response.timeElapsed,
+    wordCount,
+    tokenCount,
+    cost,
+  };
+}
+
+function buildApiMessages(conversation, latestUserText) {
+  const history = [];
+  conversation.messages.forEach((message) => {
+    if (message.role === "user") {
+      history.push({ role: "user", content: message.content });
+    }
+  });
+
+  // Keep the previous behavior of sending user turns, and include the latest prompt.
+  if (!history.length || history[history.length - 1].content !== latestUserText) {
+    history.push({ role: "user", content: latestUserText });
+  }
+  return history;
+}
+
+async function handleSendMessage(event) {
+  if (event) event.preventDefault();
+  const messageText = elements.messageInput.value.trim();
   if (!messageText || APP_STATE.isLoading) return;
 
-  // Validate model selection based on mode
-  if (APP_STATE.chatMode === 'single') {
+  if (!APP_STATE.apiKey) {
+    UI.showApiKeyModal();
+    return;
+  }
+
+  if (APP_STATE.chatMode === "single") {
     if (!APP_STATE.selectedModelSingle) {
       UI.showError("Please select a model");
       return;
     }
-  } else {
-    if (!APP_STATE.selectedModelA || !APP_STATE.selectedModelB) {
-      UI.showError("Please select both Model A and Model B");
-      return;
-    }
+  } else if (!APP_STATE.selectedModelA || !APP_STATE.selectedModelB) {
+    UI.showError("Please select both Model A and Model B");
+    return;
   }
 
-  // Create conversation if none exists
   if (!ConversationManager.getCurrentConversation()) {
     ConversationManager.createConversation();
     UI.renderConversations();
   }
 
-  // Add user message
   ConversationManager.addMessage("user", messageText);
   elements.messageInput.value = "";
   elements.messageInput.style.height = "auto";
+  UI.renderConversations();
   UI.renderMessages();
 
   APP_STATE.isLoading = true;
   elements.sendBtn.disabled = true;
 
-  // Get conversation messages for context
   const conversation = ConversationManager.getCurrentConversation();
-  const messagesForAPI = conversation.messages
-    .filter(m => m.role === "user" || m.role === "assistant")
-    .reduce((acc, m) => {
-      if (m.role === "user") {
-        if (!acc.find(msg => msg.content === m.content && msg.role === "user")) {
-          acc.push({ role: "user", content: m.content });
-        }
-      }
-      return acc;
-    }, []);
-  
-  const currentMessages = [...messagesForAPI];
-  if (!currentMessages.find(m => m.content === messageText)) {
-    currentMessages.push({ role: "user", content: messageText });
-  }
+  const conversationId = conversation.id;
+  const currentMessages = buildApiMessages(conversation, messageText);
+  const stillCurrent = () => APP_STATE.currentConversationId === conversationId;
 
-  // Helper to calculate metrics
-  function calculateMetrics(response, modelId) {
-    const content = response.content;
-    const wordCount = content.trim().split(/\s+/).filter(w => w.length > 0).length;
-    const tokenCount = response.usage?.completion_tokens || Math.ceil(content.length / 4);
-    const promptTokens = response.usage?.prompt_tokens || Math.ceil(messageText.length / 4);
-    const pricing = OpenRouterAPI.getModelPricing(modelId);
-    const cost = ((promptTokens * pricing.prompt) + (tokenCount * pricing.completion)).toFixed(6);
-    
-    return {
-      timeElapsed: response.timeElapsed,
-      wordCount: wordCount,
-      tokenCount: tokenCount,
-      cost: cost,
-    };
-  }
-
-  if (APP_STATE.chatMode === 'single') {
-    // Single mode - send to one model with streaming
-    UI.removeTypingIndicator('single');
-    
-    // Create streaming message element
-    const streamingMsgId = 'streaming-msg-single';
-    UI.addStreamingMessage(streamingMsgId, 'single');
-    
+  if (APP_STATE.chatMode === "single") {
+    const streamingMsgId = "streaming-msg-single";
+    UI.addStreamingMessage(streamingMsgId, "single");
     const startTime = performance.now();
     try {
       const response = await OpenRouterAPI.sendMessage(
-        currentMessages, 
+        currentMessages,
         APP_STATE.selectedModelSingle,
-        (chunk, fullContent) => {
-          UI.updateStreamingMessage(streamingMsgId, fullContent);
+        (_chunk, fullContent) => {
+          if (stillCurrent()) UI.updateStreamingMessage(streamingMsgId, fullContent);
         }
       );
       response.timeElapsed = ((performance.now() - startTime) / 1000).toFixed(2);
-      
-      // Replace streaming message with final message
       UI.removeStreamingMessage(streamingMsgId);
-      const metrics = calculateMetrics(response, APP_STATE.selectedModelSingle);
-      ConversationManager.addMessage("assistant", response.content, "single", APP_STATE.selectedModelSingle, metrics);
+      ConversationManager.addMessage(
+        "assistant",
+        response.content,
+        "single",
+        APP_STATE.selectedModelSingle,
+        calculateMetrics(response, APP_STATE.selectedModelSingle, messageText),
+        conversationId
+      );
     } catch (error) {
       UI.removeStreamingMessage(streamingMsgId);
       ConversationManager.addMessage(
         "assistant",
         `❌ Error: ${error.message || "Failed to get response"}`,
         "single",
-        APP_STATE.selectedModelSingle
+        APP_STATE.selectedModelSingle,
+        null,
+        conversationId
       );
     }
   } else {
-    // Compare mode - send to both models in parallel with streaming
-    UI.removeTypingIndicator("A");
-    UI.removeTypingIndicator("B");
-    
-    // Create streaming message elements
-    UI.addStreamingMessage('streaming-msg-a', 'A');
-    UI.addStreamingMessage('streaming-msg-b', 'B');
-
+    UI.addStreamingMessage("streaming-msg-a", "A");
+    UI.addStreamingMessage("streaming-msg-b", "B");
     const startTimeA = performance.now();
     const startTimeB = performance.now();
-    
+
     const [responseA, responseB] = await Promise.allSettled([
       OpenRouterAPI.sendMessage(
-        currentMessages, 
+        currentMessages,
         APP_STATE.selectedModelA,
-        (chunk, fullContent) => {
-          UI.updateStreamingMessage('streaming-msg-a', fullContent);
+        (_chunk, fullContent) => {
+          if (stillCurrent()) UI.updateStreamingMessage("streaming-msg-a", fullContent);
         }
-      ).then(result => {
+      ).then((result) => {
         result.timeElapsed = ((performance.now() - startTimeA) / 1000).toFixed(2);
         return result;
       }),
       OpenRouterAPI.sendMessage(
-        currentMessages, 
+        currentMessages,
         APP_STATE.selectedModelB,
-        (chunk, fullContent) => {
-          UI.updateStreamingMessage('streaming-msg-b', fullContent);
+        (_chunk, fullContent) => {
+          if (stillCurrent()) UI.updateStreamingMessage("streaming-msg-b", fullContent);
         }
-      ).then(result => {
+      ).then((result) => {
         result.timeElapsed = ((performance.now() - startTimeB) / 1000).toFixed(2);
         return result;
       }),
     ]);
 
-    // Handle Model A response
-    UI.removeStreamingMessage('streaming-msg-a');
+    UI.removeStreamingMessage("streaming-msg-a");
+    UI.removeStreamingMessage("streaming-msg-b");
+
     if (responseA.status === "fulfilled") {
-      const metrics = calculateMetrics(responseA.value, APP_STATE.selectedModelA);
-      ConversationManager.addMessage("assistant", responseA.value.content, "A", APP_STATE.selectedModelA, metrics);
+      ConversationManager.addMessage(
+        "assistant",
+        responseA.value.content,
+        "A",
+        APP_STATE.selectedModelA,
+        calculateMetrics(responseA.value, APP_STATE.selectedModelA, messageText),
+        conversationId
+      );
     } else {
       ConversationManager.addMessage(
         "assistant",
         `❌ Error: ${responseA.reason?.message || "Failed to get response"}`,
         "A",
-        APP_STATE.selectedModelA
+        APP_STATE.selectedModelA,
+        null,
+        conversationId
       );
     }
 
-    // Handle Model B response
-    UI.removeStreamingMessage('streaming-msg-b');
     if (responseB.status === "fulfilled") {
-      const metrics = calculateMetrics(responseB.value, APP_STATE.selectedModelB);
-      ConversationManager.addMessage("assistant", responseB.value.content, "B", APP_STATE.selectedModelB, metrics);
+      ConversationManager.addMessage(
+        "assistant",
+        responseB.value.content,
+        "B",
+        APP_STATE.selectedModelB,
+        calculateMetrics(responseB.value, APP_STATE.selectedModelB, messageText),
+        conversationId
+      );
     } else {
       ConversationManager.addMessage(
         "assistant",
         `❌ Error: ${responseB.reason?.message || "Failed to get response"}`,
         "B",
-        APP_STATE.selectedModelB
+        APP_STATE.selectedModelB,
+        null,
+        conversationId
       );
     }
   }
 
   UI.renderMessages();
   UI.renderConversations();
-
   APP_STATE.isLoading = false;
   elements.sendBtn.disabled = false;
+  elements.messageInput.focus();
 }
 
 function handleNewConversation() {
   ConversationManager.createConversation();
   UI.renderConversations();
   UI.renderMessages();
-}
-
-function handleModelChangeA(event) {
-  const modelId = UI.getModelIdFromName(event.target.value);
-  if (modelId) {
-    APP_STATE.selectedModelA = modelId;
-    localStorage.setItem("selected_model_a", APP_STATE.selectedModelA);
-    UI.updatePanelLabels();
-  }
-}
-
-function handleModelChangeB(event) {
-  const modelId = UI.getModelIdFromName(event.target.value);
-  if (modelId) {
-    APP_STATE.selectedModelB = modelId;
-    localStorage.setItem("selected_model_b", APP_STATE.selectedModelB);
-    UI.updatePanelLabels();
-  }
-}
-
-function handleModelChangeSingle(event) {
-  const modelId = UI.getModelIdFromName(event.target.value);
-  if (modelId) {
-    APP_STATE.selectedModelSingle = modelId;
-    localStorage.setItem("selected_model_single", APP_STATE.selectedModelSingle);
-  }
+  closeMobileSidebar();
+  elements.messageInput.focus();
 }
 
 function handleChatModeChange(mode) {
   APP_STATE.chatMode = mode;
-  localStorage.setItem("chat_mode", mode);
+  localStorage.setItem(STORAGE.mode, mode);
+  UI.closeAllPickers();
   UI.updateChatMode();
 }
 
 function handleModelFilterChange(filter) {
   APP_STATE.modelFilter = filter;
-  localStorage.setItem("model_filter", filter);
-  
-  // Update toggle button states
-  if (elements.modelFilterToggle) {
-    elements.modelFilterToggle.querySelectorAll('.toggle-btn').forEach(btn => {
-      btn.classList.toggle('active', btn.dataset.filter === filter);
-    });
-  }
-  
-  // Re-apply filter to models
+  localStorage.setItem(STORAGE.filter, filter);
+  elements.modelFilterToggle.querySelectorAll(".segment").forEach((button) => {
+    const active = button.dataset.filter === filter;
+    button.classList.toggle("active", active);
+    button.setAttribute("aria-checked", String(active));
+  });
   UI.applyModelFilter();
 }
 
-function handleSaveApiKey() {
+function handleSaveApiKey(event) {
+  if (event) event.preventDefault();
   const apiKey = elements.apiKeyInput.value.trim();
-
   if (!apiKey) {
-    UI.showError("Please enter a valid API key");
+    elements.apiKeyError.hidden = false;
+    elements.apiKeyError.textContent = "Enter an API key to continue.";
     return;
   }
 
   APP_STATE.apiKey = apiKey;
-  localStorage.setItem("openrouter_api_key", apiKey);
+  localStorage.setItem(STORAGE.apiKey, apiKey);
   UI.hideApiKeyModal();
   UI.loadModels();
 }
 
 function handleSettings() {
-  elements.apiKeyInput.value = APP_STATE.apiKey;
-  UI.showApiKeyModal();
+  UI.showApiKeyModal({ editing: true });
 }
 
-// Auto-resize textarea
 function handleTextareaInput() {
   elements.messageInput.style.height = "auto";
-  elements.messageInput.style.height =
-    elements.messageInput.scrollHeight + "px";
+  elements.messageInput.style.height = `${elements.messageInput.scrollHeight}px`;
 }
 
-// Handle Enter key to send message
-function handleKeyPress(event) {
-  if (event.key === "Enter" && !event.shiftKey) {
+function handleComposerKey(event) {
+  if (event.key === "Enter" && !event.shiftKey && !event.isComposing && event.keyCode !== 229) {
     event.preventDefault();
     handleSendMessage();
   }
 }
 
-// ===========================
-// Event Listeners
-// ===========================
-elements.saveApiKeyBtn.addEventListener("click", handleSaveApiKey);
-elements.newConversationBtn.addEventListener("click", handleNewConversation);
-elements.sendBtn.addEventListener("click", handleSendMessage);
-if (elements.modelSelectorA) elements.modelSelectorA.addEventListener("change", handleModelChangeA);
-if (elements.modelSelectorB) elements.modelSelectorB.addEventListener("change", handleModelChangeB);
-if (elements.modelSelectorSingle) elements.modelSelectorSingle.addEventListener("change", handleModelChangeSingle);
-elements.settingsBtn.addEventListener("click", handleSettings);
-elements.messageInput.addEventListener("input", handleTextareaInput);
-elements.messageInput.addEventListener("keypress", handleKeyPress);
-
-// Chat mode toggle buttons
-if (elements.chatModeToggle) {
-  elements.chatModeToggle.querySelectorAll('.toggle-btn').forEach(btn => {
-    btn.addEventListener('click', () => handleChatModeChange(btn.dataset.mode));
-  });
+function currentTheme() {
+  return document.documentElement.getAttribute("data-theme") === "light" ? "light" : "dark";
 }
 
-// Model filter toggle buttons
-if (elements.modelFilterToggle) {
-  elements.modelFilterToggle.querySelectorAll('.toggle-btn').forEach(btn => {
-    btn.addEventListener('click', () => handleModelFilterChange(btn.dataset.filter));
-  });
+function applyTheme(theme, persist) {
+  document.documentElement.setAttribute("data-theme", theme);
+  if (persist) localStorage.setItem(STORAGE.theme, theme);
+  const label = theme === "light" ? "Switch to dark theme" : "Switch to light theme";
+  elements.themeToggle.setAttribute("aria-label", label);
+  elements.themeToggleSidebar.setAttribute("aria-label", label);
+  elements.themeToggleSidebar.querySelector(".theme-label").textContent =
+    theme === "light" ? "Light" : "Dark";
 }
 
-// ===========================
-// Searchable Dropdown Event Handlers
-// ===========================
-function setupDropdown(inputEl, listEl, arrowBtn, selectorType) {
-  if (!inputEl || !listEl) return;
-  
-  let savedValue = '';
-  
-  // Arrow button toggles dropdown
-  if (arrowBtn) {
-    arrowBtn.addEventListener('click', (e) => {
-      e.stopPropagation();
-      const isOpen = listEl.classList.contains('open');
-      closeAllDropdowns();
-      if (!isOpen) {
-        listEl.classList.add('open');
-        UI.filterDropdownList(selectorType, '');  // Show all items
-      }
-    });
-  }
-  
-  // Focus clears input and opens dropdown
-  inputEl.addEventListener('focus', () => {
-    savedValue = inputEl.value;
-    inputEl.value = '';
-    inputEl.placeholder = 'Type to search...';
-    listEl.classList.add('open');
-    UI.filterDropdownList(selectorType, '');  // Show all items
-  });
-  
-  // Blur restores value if nothing selected
-  inputEl.addEventListener('blur', (e) => {
-    // Delay to allow click on dropdown item to process
-    setTimeout(() => {
-      if (!listEl.classList.contains('open')) return;
-      // If input is empty or doesn't match a valid model, restore saved value
-      const modelId = UI.getModelIdFromName(inputEl.value);
-      if (!modelId) {
-        inputEl.value = savedValue;
-      }
-      inputEl.placeholder = 'Search models...';
-      listEl.classList.remove('open');
-    }, 200);
-  });
-  
-  // Typing filters the list
-  inputEl.addEventListener('input', () => {
-    UI.filterDropdownList(selectorType, inputEl.value);
-    listEl.classList.add('open');
-  });
+function toggleTheme() {
+  applyTheme(currentTheme() === "light" ? "dark" : "light", true);
 }
 
-function closeAllDropdowns() {
-  document.querySelectorAll('.dropdown-list').forEach(list => {
-    list.classList.remove('open');
-  });
-}
-
-// Close dropdowns when clicking outside
-document.addEventListener('click', (e) => {
-  if (!e.target.closest('.searchable-dropdown')) {
-    closeAllDropdowns();
-  }
-});
-
-// Setup each dropdown
-setupDropdown(
-  elements.modelSelectorSingle, 
-  elements.dropdownListSingle, 
-  document.querySelector('#dropdown-single .dropdown-arrow'),
-  'single'
-);
-setupDropdown(
-  elements.modelSelectorA, 
-  elements.dropdownListA, 
-  document.querySelector('#dropdown-a .dropdown-arrow'),
-  'A'
-);
-setupDropdown(
-  elements.modelSelectorB, 
-  elements.dropdownListB, 
-  document.querySelector('#dropdown-b .dropdown-arrow'),
-  'B'
-);
-
-// Allow Enter to save API key in modal
-elements.apiKeyInput.addEventListener("keypress", (event) => {
-  if (event.key === "Enter") {
-    handleSaveApiKey();
-  }
-});
-
-// ===========================
-// Mobile Sidebar Functions
-// ===========================
 function openMobileSidebar() {
   elements.sidebar.classList.add("open");
-  elements.sidebarOverlay.classList.add("active");
-  document.body.style.overflow = "hidden";
+  elements.sidebarOverlay.hidden = false;
 }
 
 function closeMobileSidebar() {
   elements.sidebar.classList.remove("open");
-  elements.sidebarOverlay.classList.remove("active");
-  document.body.style.overflow = "";
+  elements.sidebarOverlay.hidden = true;
 }
 
-// Mobile sidebar event listeners
-if (elements.mobileMenuToggle) {
-  elements.mobileMenuToggle.addEventListener("click", openMobileSidebar);
+function setupPicker(picker) {
+  const ui = PICKERS[picker];
+  ui.trigger.addEventListener("click", () => {
+    if (ui.panel.hidden) UI.openPicker(picker);
+    else UI.closePicker(picker);
+  });
+  ui.search.addEventListener("input", () => {
+    APP_STATE.pickerQuery[picker] = ui.search.value;
+    UI.renderPickerList(picker);
+  });
+  ui.search.addEventListener("keydown", (event) => {
+    const options = [...ui.list.querySelectorAll(".model-option")];
+    const index = options.findIndex((option) => option.classList.contains("active"));
+    if (event.key === "ArrowDown") {
+      event.preventDefault();
+      const next = options[Math.min(options.length - 1, index + 1)] || options[0];
+      options.forEach((option) => option.classList.remove("active"));
+      next?.classList.add("active");
+      next?.scrollIntoView({ block: "nearest" });
+    } else if (event.key === "ArrowUp") {
+      event.preventDefault();
+      const prev = options[Math.max(0, index - 1)] || options[0];
+      options.forEach((option) => option.classList.remove("active"));
+      prev?.classList.add("active");
+      prev?.scrollIntoView({ block: "nearest" });
+    } else if (event.key === "Enter") {
+      event.preventDefault();
+      const chosen = options[index] || options[0];
+      chosen?.click();
+    } else if (event.key === "Escape") {
+      UI.closePicker(picker);
+      ui.trigger.focus();
+    }
+  });
 }
 
-if (elements.sidebarCloseBtn) {
-  elements.sidebarCloseBtn.addEventListener("click", closeMobileSidebar);
-}
+elements.apiKeyForm.addEventListener("submit", handleSaveApiKey);
+elements.apiKeyCloseBtn.addEventListener("click", () => UI.hideApiKeyModal());
+elements.apiKeyCancelBtn.addEventListener("click", () => UI.hideApiKeyModal());
+elements.toggleKeyVisibility.addEventListener("click", () => {
+  const showing = elements.apiKeyInput.type === "text";
+  elements.apiKeyInput.type = showing ? "password" : "text";
+  elements.toggleKeyVisibility.textContent = showing ? "Show" : "Hide";
+  elements.toggleKeyVisibility.setAttribute("aria-pressed", String(!showing));
+});
+elements.newConversationBtn.addEventListener("click", handleNewConversation);
+elements.composer.addEventListener("submit", handleSendMessage);
+elements.settingsBtn.addEventListener("click", handleSettings);
+elements.settingsBtnSidebar.addEventListener("click", handleSettings);
+elements.themeToggle.addEventListener("click", toggleTheme);
+elements.themeToggleSidebar.addEventListener("click", toggleTheme);
+elements.messageInput.addEventListener("input", handleTextareaInput);
+elements.messageInput.addEventListener("keydown", handleComposerKey);
 
-if (elements.sidebarOverlay) {
-  elements.sidebarOverlay.addEventListener("click", closeMobileSidebar);
-}
+elements.chatModeToggle.querySelectorAll(".segment").forEach((button) => {
+  button.addEventListener("click", () => handleChatModeChange(button.dataset.mode));
+});
+elements.modelFilterToggle.querySelectorAll(".segment").forEach((button) => {
+  button.addEventListener("click", () => handleModelFilterChange(button.dataset.filter));
+});
 
-// ===========================
-// Initialization
-// ===========================
+document.querySelectorAll(".compare-tab").forEach((tab) => {
+  tab.addEventListener("click", () => {
+    APP_STATE.comparePanel = tab.dataset.panel;
+    elements.comparePanels.dataset.mobilePanel = tab.dataset.panel;
+    document.querySelectorAll(".compare-tab").forEach((other) => {
+      const active = other === tab;
+      other.classList.toggle("active", active);
+      other.setAttribute("aria-selected", String(active));
+    });
+    requestAnimationFrame(() => UI.scrollToBottom());
+  });
+});
+
+setupPicker("single");
+setupPicker("A");
+setupPicker("B");
+
+document.addEventListener("click", (event) => {
+  if (!event.target.closest(".model-picker")) UI.closeAllPickers();
+});
+
+document.addEventListener("keydown", (event) => {
+  if (event.key === "Escape") {
+    UI.closeAllPickers();
+    if (!elements.apiKeyModal.hidden && APP_STATE.apiKey) UI.hideApiKeyModal();
+    closeMobileSidebar();
+  }
+});
+
+elements.mobileMenuToggle.addEventListener("click", openMobileSidebar);
+elements.sidebarCloseBtn.addEventListener("click", closeMobileSidebar);
+elements.sidebarOverlay.addEventListener("click", closeMobileSidebar);
+
 async function init() {
-  // Apply saved chat mode on startup
+  applyTheme(currentTheme(), false);
+  window.matchMedia("(prefers-color-scheme: light)").addEventListener("change", (event) => {
+    if (!localStorage.getItem(STORAGE.theme)) {
+      applyTheme(event.matches ? "light" : "dark", false);
+    }
+  });
   UI.updateChatMode();
-  
-  // Check if API key exists
+  elements.modelFilterToggle.querySelectorAll(".segment").forEach((button) => {
+    const active = button.dataset.filter === APP_STATE.modelFilter;
+    button.classList.toggle("active", active);
+    button.setAttribute("aria-checked", String(active));
+  });
+
   if (!APP_STATE.apiKey) {
     UI.showApiKeyModal();
+    // The catalog is public, so the picker can still be populated.
+    UI.loadModels();
   } else {
-    // Load models
     await UI.loadModels();
   }
 
-  // Render conversations
   UI.renderConversations();
-
-  // If there's a current conversation, render it
-  if (APP_STATE.currentConversationId) {
-    UI.renderMessages();
-  }
+  if (APP_STATE.currentConversationId) UI.renderMessages();
 }
 
-// Start the application
 init();

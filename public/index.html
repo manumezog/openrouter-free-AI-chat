@@ -5,305 +5,325 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta
       name="description"
-      content="Free AI chat interface powered by OpenRouter's free models. Compare responses from two AI models side-by-side."
+      content="Chat with OpenRouter models, or compare two models side by side. Free and paid filters, local history, and response metrics."
     />
     <title>AI Chat Comparator</title>
-    <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🤖</text></svg>" />
+    <link
+      rel="icon"
+      href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🤖</text></svg>"
+    />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
-      href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap"
+      href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500&display=swap"
       rel="stylesheet"
     />
-    <link rel="stylesheet" href="styles.css" />
+    <link rel="stylesheet" href="styles.css?v=20270101" />
+    <script>
+      (function () {
+        try {
+          var stored = localStorage.getItem("theme");
+          var theme =
+            stored === "light" || stored === "dark"
+              ? stored
+              : window.matchMedia("(prefers-color-scheme: light)").matches
+                ? "light"
+                : "dark";
+          document.documentElement.setAttribute("data-theme", theme);
+        } catch (e) {
+          document.documentElement.setAttribute("data-theme", "dark");
+        }
+      })();
+    </script>
   </head>
   <body>
-    <!-- API Key Setup Modal -->
-    <div id="api-key-modal" class="modal">
-      <div class="modal-content">
-        <h2>🔑 OpenRouter API Key Required</h2>
-        <p>To use this chat interface, you need an OpenRouter API key.</p>
-        <ol>
-          <li>
-            Visit
-            <a href="https://openrouter.ai/" target="_blank" rel="noopener"
-              >OpenRouter.ai</a
-            >
-          </li>
-          <li>Sign up for a free account</li>
-          <li>Generate an API key from your dashboard</li>
-          <li>Paste it below</li>
-        </ol>
-        <input type="password" id="api-key-input" placeholder="sk-or-v1-..." />
-        <button id="save-api-key-btn" class="primary-btn">Save API Key</button>
-      </div>
-    </div>
+    <a class="skip-link" href="#message-input">Skip to message</a>
 
-    <!-- Main Container -->
-    <div class="app-container">
-      <!-- Mobile Sidebar Overlay -->
-      <div id="sidebar-overlay" class="sidebar-overlay"></div>
-
-      <!-- Left Sidebar - Conversation History -->
-      <aside id="sidebar" class="sidebar">
-        <div class="sidebar-header">
-          <h1>💬 Conversations</h1>
-          <div style="display: flex; gap: 0.5rem; align-items: center;">
-            <button
-              id="new-conversation-btn"
-              class="icon-btn"
-              title="New Conversation"
-            >
-              <svg
-                width="20"
-                height="20"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                stroke-width="2"
-              >
-                <line x1="12" y1="5" x2="12" y2="19"></line>
-                <line x1="5" y1="12" x2="19" y2="12"></line>
-              </svg>
-            </button>
-            <button
-              id="sidebar-close-btn"
-              class="sidebar-close-btn"
-              title="Close Menu"
-            >
-              <svg
-                width="20"
-                height="20"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                stroke-width="2"
-              >
-                <line x1="18" y1="6" x2="6" y2="18"></line>
-                <line x1="6" y1="6" x2="18" y2="18"></line>
-              </svg>
-            </button>
+    <div
+      id="api-key-modal"
+      class="modal"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="api-key-title"
+      hidden
+    >
+      <div class="modal-card">
+        <div class="modal-header">
+          <div>
+            <p class="eyebrow">OpenRouter</p>
+            <h2 id="api-key-title">Connect your API key</h2>
           </div>
-        </div>
-        <div id="conversations-list" class="conversations-list">
-          <!-- Conversations will be dynamically loaded here -->
-        </div>
-      </aside>
-
-      <!-- Main Chat Area -->
-      <main class="chat-container">
-        <!-- Header with Controls and Model Selectors -->
-        <header class="chat-header">
-          <!-- Mobile Menu Toggle -->
-          <button id="mobile-menu-toggle" class="mobile-menu-toggle" title="Open Menu">
-            <div class="hamburger-icon">
-              <span></span>
-              <span></span>
-              <span></span>
-            </div>
-          </button>
-          
-          <!-- Controls Bar -->
-          <div class="controls-bar">
-            <!-- Chat Mode Toggle -->
-            <div class="control-group">
-              <label class="control-label">Mode:</label>
-              <div class="toggle-buttons" id="chat-mode-toggle">
-                <button class="toggle-btn active" data-mode="single" title="Single Model Chat">
-                  💬 Single
-                </button>
-                <button class="toggle-btn" data-mode="compare" title="Compare Two Models">
-                  ⚖️ Compare
-                </button>
-              </div>
-            </div>
-            
-            <!-- Model Filter -->
-            <div class="control-group">
-              <label class="control-label">Models:</label>
-              <div class="toggle-buttons" id="model-filter-toggle">
-                <button class="toggle-btn active" data-filter="free" title="Free Models Only">
-                  🆓 Free
-                </button>
-                <button class="toggle-btn" data-filter="paid" title="Paid Models Only">
-                  💎 Paid
-                </button>
-                <button class="toggle-btn" data-filter="all" title="All Models">
-                  📋 All
-                </button>
-              </div>
-            </div>
-          </div>
-          
-          <!-- Single Model Selector (for single mode) -->
-          <div class="single-model-selector" id="single-model-selector">
-            <div class="model-selector-container">
-              <label for="model-selector-single">🤖 Model:</label>
-              <div class="searchable-dropdown" id="dropdown-single">
-                <input type="text" id="model-selector-single" class="dropdown-input" placeholder="Search models..." autocomplete="off">
-                <button type="button" class="dropdown-arrow" aria-label="Open dropdown">▼</button>
-                <div class="dropdown-list" id="dropdown-list-single"></div>
-              </div>
-            </div>
-          </div>
-          
-          <!-- Dual Model Selectors (for compare mode) -->
-          <div class="dual-model-selectors" id="dual-model-selectors" style="display: none;">
-            <div class="model-selector-container model-a">
-              <label for="model-selector-a">🅰️ Model A:</label>
-              <div class="searchable-dropdown" id="dropdown-a">
-                <input type="text" id="model-selector-a" class="dropdown-input" placeholder="Search models..." autocomplete="off">
-                <button type="button" class="dropdown-arrow" aria-label="Open dropdown">▼</button>
-                <div class="dropdown-list" id="dropdown-list-a"></div>
-              </div>
-            </div>
-            <div class="vs-divider">VS</div>
-            <div class="model-selector-container model-b">
-              <label for="model-selector-b">🅱️ Model B:</label>
-              <div class="searchable-dropdown" id="dropdown-b">
-                <input type="text" id="model-selector-b" class="dropdown-input" placeholder="Search models..." autocomplete="off">
-                <button type="button" class="dropdown-arrow" aria-label="Open dropdown">▼</button>
-                <div class="dropdown-list" id="dropdown-list-b"></div>
-              </div>
-            </div>
-          </div>
-          
-          <div class="header-actions">
-            <button id="settings-btn" class="icon-btn" title="Settings">
-              <svg
-                width="20"
-                height="20"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                stroke-width="2"
-              >
-                <circle cx="12" cy="12" r="3"></circle>
-                <path d="M12 1v6m0 6v6m9-9h-6m-6 0H3"></path>
-              </svg>
-            </button>
-          </div>
-        </header>
-
-        <!-- Single Chat Container (for single mode) -->
-        <div class="single-chat-container" id="single-chat-container">
-          <div id="messages-container-single" class="messages-container">
-            <div class="welcome-screen">
-              <h2>Welcome to OpenRouter AI Chat! 🚀</h2>
-              <p>Select a model above and start chatting with AI.</p>
-              <div class="feature-grid">
-                <div class="feature-card">
-                  <span class="feature-icon">🤖</span>
-                  <h3>Multiple Models</h3>
-                  <p>Access free and paid AI models</p>
-                </div>
-                <div class="feature-card">
-                  <span class="feature-icon">💾</span>
-                  <h3>Save History</h3>
-                  <p>All chats saved locally</p>
-                </div>
-                <div class="feature-card">
-                  <span class="feature-icon">⚡</span>
-                  <h3>Fast & Simple</h3>
-                  <p>Clean interface, no signup</p>
-                </div>
-              </div>
-            </div>
-          </div>
-        </div>
-
-        <!-- Comparison Container - Split Screen (for compare mode) -->
-        <div class="comparison-container" id="comparison-container" style="display: none;">
-          <!-- Panel A -->
-          <div class="comparison-panel panel-a">
-            <div class="panel-header">
-              <span class="panel-label">🅰️ Model A</span>
-              <span id="panel-a-model-name" class="panel-model-name">Select a model</span>
-            </div>
-            <div id="messages-container-a" class="messages-container">
-              <div class="welcome-screen">
-                <h2>Compare AI Models! 🔄</h2>
-                <p>Select two models above and start chatting to compare their responses side-by-side.</p>
-                <div class="feature-grid">
-                  <div class="feature-card">
-                    <span class="feature-icon">⚖️</span>
-                    <h3>Side-by-Side</h3>
-                    <p>Compare responses in real-time</p>
-                  </div>
-                  <div class="feature-card">
-                    <span class="feature-icon">🚀</span>
-                    <h3>Parallel Requests</h3>
-                    <p>Both models respond simultaneously</p>
-                  </div>
-                  <div class="feature-card">
-                    <span class="feature-icon">💾</span>
-                    <h3>Save History</h3>
-                    <p>All comparisons saved locally</p>
-                  </div>
-                </div>
-              </div>
-            </div>
-          </div>
-          
-          <!-- Panel Divider -->
-          <div class="panel-divider"></div>
-          
-          <!-- Panel B -->
-          <div class="comparison-panel panel-b">
-            <div class="panel-header">
-              <span class="panel-label">🅱️ Model B</span>
-              <span id="panel-b-model-name" class="panel-model-name">Select a model</span>
-            </div>
-            <div id="messages-container-b" class="messages-container">
-              <div class="welcome-screen">
-                <h2>Ready to Compare! ⚡</h2>
-                <p>Type a message below to see how different AI models respond.</p>
-                <div class="feature-grid">
-                  <div class="feature-card">
-                    <span class="feature-icon">🤖</span>
-                    <h3>Free Models</h3>
-                    <p>Access all OpenRouter free models</p>
-                  </div>
-                  <div class="feature-card">
-                    <span class="feature-icon">🎯</span>
-                    <h3>Find the Best</h3>
-                    <p>Discover which model suits your needs</p>
-                  </div>
-                  <div class="feature-card">
-                    <span class="feature-icon">⚡</span>
-                    <h3>Fast & Simple</h3>
-                    <p>Clean interface, no signup required</p>
-                  </div>
-                </div>
-              </div>
-            </div>
-          </div>
-        </div>
-
-        <!-- Input Area -->
-        <div class="input-container">
-          <textarea
-            id="message-input"
-            placeholder="Type your message here... (Press Enter to send, Shift+Enter for new line)"
-            rows="1"
-          ></textarea>
-          <button id="send-btn" class="send-btn" title="Send Message">
-            <svg
-              width="24"
-              height="24"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="2"
-            >
-              <line x1="22" y1="2" x2="11" y2="13"></line>
-              <polygon points="22 2 15 22 11 13 2 9 22 2"></polygon>
+          <button
+            type="button"
+            id="api-key-close-btn"
+            class="icon-btn"
+            aria-label="Close API key dialog"
+            hidden
+          >
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+              <path d="M18 6 6 18M6 6l12 12" />
             </svg>
           </button>
         </div>
+        <p class="modal-lead">
+          Requests go from this browser to OpenRouter. The key stays in local storage on this device.
+        </p>
+        <ol class="setup-steps">
+          <li>
+            Open
+            <a href="https://openrouter.ai/keys" target="_blank" rel="noopener noreferrer">OpenRouter keys</a>
+          </li>
+          <li>Create a key and paste it below</li>
+        </ol>
+        <form id="api-key-form">
+          <label class="field-label" for="api-key-input">API key</label>
+          <div class="key-field">
+            <input
+              type="password"
+              id="api-key-input"
+              name="api-key"
+              placeholder="sk-or-v1-..."
+              autocomplete="off"
+              spellcheck="false"
+              required
+            />
+            <button type="button" id="toggle-key-visibility" class="text-btn" aria-pressed="false">
+              Show
+            </button>
+          </div>
+          <p id="api-key-error" class="field-error" hidden></p>
+          <div class="modal-actions">
+            <button type="button" id="api-key-cancel-btn" class="secondary-btn" hidden>Cancel</button>
+            <button type="submit" id="save-api-key-btn" class="primary-btn">Save key</button>
+          </div>
+        </form>
+      </div>
+    </div>
+
+    <div class="app-shell">
+      <div id="sidebar-overlay" class="sidebar-overlay" hidden></div>
+
+      <aside id="sidebar" class="sidebar" aria-label="Conversations">
+        <div class="sidebar-top">
+          <div class="brand">
+            <span class="brand-mark" aria-hidden="true">◎</span>
+            <div>
+              <strong>Chat Comparator</strong>
+              <span>OpenRouter</span>
+            </div>
+          </div>
+          <button
+            type="button"
+            id="sidebar-close-btn"
+            class="icon-btn sidebar-close-btn"
+            aria-label="Close conversations"
+          >
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+              <path d="M18 6 6 18M6 6l12 12" />
+            </svg>
+          </button>
+        </div>
+
+        <button type="button" id="new-conversation-btn" class="new-chat-btn">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+            <path d="M12 5v14M5 12h14" />
+          </svg>
+          New chat
+        </button>
+
+        <div id="conversations-list" class="conversations-list"></div>
+
+        <div class="sidebar-footer">
+          <button type="button" id="theme-toggle-sidebar" class="footer-btn" aria-label="Toggle color theme">
+            <span class="theme-icon" aria-hidden="true"></span>
+            <span class="theme-label">Theme</span>
+          </button>
+          <button type="button" id="settings-btn-sidebar" class="footer-btn">
+            Settings
+          </button>
+        </div>
+      </aside>
+
+      <main class="workspace">
+        <header class="topbar">
+          <div class="topbar-row">
+            <button
+              type="button"
+              id="mobile-menu-toggle"
+              class="icon-btn mobile-menu-toggle"
+              aria-label="Open conversations"
+              aria-controls="sidebar"
+            >
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                <path d="M4 7h16M4 12h16M4 17h16" />
+              </svg>
+            </button>
+
+            <div class="segmented" id="chat-mode-toggle" role="radiogroup" aria-label="Chat mode">
+              <button type="button" class="segment active" role="radio" aria-checked="true" data-mode="single">
+                Single
+              </button>
+              <button type="button" class="segment" role="radio" aria-checked="false" data-mode="compare">
+                Compare
+              </button>
+            </div>
+
+            <div class="segmented" id="model-filter-toggle" role="radiogroup" aria-label="Model price filter">
+              <button type="button" class="segment active" role="radio" aria-checked="true" data-filter="free">
+                Free
+              </button>
+              <button type="button" class="segment" role="radio" aria-checked="false" data-filter="paid">
+                Paid
+              </button>
+              <button type="button" class="segment" role="radio" aria-checked="false" data-filter="all">
+                All
+              </button>
+            </div>
+
+            <div class="topbar-actions">
+              <button type="button" id="theme-toggle" class="icon-btn" aria-label="Toggle color theme">
+                <span class="theme-icon" aria-hidden="true"></span>
+              </button>
+              <button type="button" id="settings-btn" class="icon-btn" aria-label="Settings">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                  <circle cx="12" cy="12" r="3" />
+                  <path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9c.3.6.9 1 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z" />
+                </svg>
+              </button>
+            </div>
+          </div>
+
+          <div class="model-row" id="single-model-selector">
+            <div class="model-picker" data-picker="single">
+              <label class="picker-label" id="label-single" for="model-trigger-single">Model</label>
+              <button
+                type="button"
+                id="model-trigger-single"
+                class="model-trigger"
+                aria-haspopup="listbox"
+                aria-expanded="false"
+                aria-labelledby="label-single model-trigger-single"
+              >
+                <span class="model-trigger-text">Loading models…</span>
+                <span class="model-trigger-meta"></span>
+              </button>
+              <div class="model-panel" id="model-panel-single" hidden>
+                <label class="sr-only" for="model-search-single">Search models</label>
+                <input
+                  type="search"
+                  id="model-search-single"
+                  class="model-search"
+                  placeholder="Search models or providers"
+                  autocomplete="off"
+                />
+                <div class="model-list" id="model-list-single" role="listbox" aria-labelledby="label-single"></div>
+              </div>
+            </div>
+          </div>
+
+          <div class="model-row dual" id="dual-model-selectors" hidden>
+            <div class="model-picker picker-a" data-picker="A">
+              <label class="picker-label" id="label-a" for="model-trigger-a">Model A</label>
+              <button
+                type="button"
+                id="model-trigger-a"
+                class="model-trigger"
+                aria-haspopup="listbox"
+                aria-expanded="false"
+              >
+                <span class="model-trigger-text">Loading models…</span>
+                <span class="model-trigger-meta"></span>
+              </button>
+              <div class="model-panel" id="model-panel-a" hidden>
+                <label class="sr-only" for="model-search-a">Search Model A</label>
+                <input
+                  type="search"
+                  id="model-search-a"
+                  class="model-search"
+                  placeholder="Search models or providers"
+                  autocomplete="off"
+                />
+                <div class="model-list" id="model-list-a" role="listbox" aria-labelledby="label-a"></div>
+              </div>
+            </div>
+            <div class="model-picker picker-b" data-picker="B">
+              <label class="picker-label" id="label-b" for="model-trigger-b">Model B</label>
+              <button
+                type="button"
+                id="model-trigger-b"
+                class="model-trigger"
+                aria-haspopup="listbox"
+                aria-expanded="false"
+              >
+                <span class="model-trigger-text">Loading models…</span>
+                <span class="model-trigger-meta"></span>
+              </button>
+              <div class="model-panel" id="model-panel-b" hidden>
+                <label class="sr-only" for="model-search-b">Search Model B</label>
+                <input
+                  type="search"
+                  id="model-search-b"
+                  class="model-search"
+                  placeholder="Search models or providers"
+                  autocomplete="off"
+                />
+                <div class="model-list" id="model-list-b" role="listbox" aria-labelledby="label-b"></div>
+              </div>
+            </div>
+          </div>
+        </header>
+
+        <section class="single-chat" id="single-chat-container">
+          <div id="messages-container-single" class="messages" tabindex="-1"></div>
+        </section>
+
+        <section class="compare-chat" id="comparison-container" hidden>
+          <div class="compare-tabs" id="compare-tabs" role="tablist" aria-label="Comparison panels">
+            <button type="button" class="compare-tab active" role="tab" aria-selected="true" data-panel="A">
+              Model A
+            </button>
+            <button type="button" class="compare-tab" role="tab" aria-selected="false" data-panel="B">
+              Model B
+            </button>
+          </div>
+          <div class="compare-panels" data-mobile-panel="A">
+            <article class="compare-panel panel-a">
+              <header class="panel-head">
+                <span class="panel-kicker">A</span>
+                <span id="panel-a-model-name" class="panel-model">Select a model</span>
+              </header>
+              <div id="messages-container-a" class="messages"></div>
+            </article>
+            <article class="compare-panel panel-b">
+              <header class="panel-head">
+                <span class="panel-kicker">B</span>
+                <span id="panel-b-model-name" class="panel-model">Select a model</span>
+              </header>
+              <div id="messages-container-b" class="messages"></div>
+            </article>
+          </div>
+        </section>
+
+        <form class="composer" id="composer">
+          <label class="sr-only" for="message-input">Message</label>
+          <textarea
+            id="message-input"
+            rows="1"
+            placeholder="Ask anything…"
+            autocomplete="off"
+          ></textarea>
+          <button type="submit" id="send-btn" class="send-btn" aria-label="Send message">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+              <path d="M12 19V5M5 12l7-7 7 7" />
+            </svg>
+          </button>
+          <p class="composer-hint">Enter to send · Shift+Enter for a new line</p>
+        </form>
       </main>
     </div>
 
-    <script src="app.js"></script>
+    <div id="toast-region" class="toast-region" aria-live="polite" aria-relevant="additions"></div>
+
+    <script src="app.js?v=20270101"></script>
   </body>
 </html>
