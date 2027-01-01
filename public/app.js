@@ -1044,6 +1044,7 @@ const ATTACHMENT_LIMITS = {
 const ATTACHMENT_DB = "openrouter-chat-attachments";
 const ATTACHMENT_STORE = "files";
 let attachmentQueue = Promise.resolve();
+let attachmentHydration = Promise.resolve();
 
 function applyInlineMarkup(text) {
   return text
@@ -1062,13 +1063,14 @@ function conversationsForStorage() {
       return {
         ...message,
         attachments: message.attachments.map((file) =>
-          file.id
+          file.id && file.stored
             ? {
                 id: file.id,
                 name: file.name,
                 kind: file.kind,
                 size: file.size,
                 type: file.type,
+                stored: true,
               }
             : file
         ),
@@ -1131,6 +1133,37 @@ function deleteAttachmentPayloads(ids) {
     .catch(() => {});
 }
 
+async function listAttachmentIds() {
+  const db = await openAttachmentDb();
+  const ids = await new Promise((resolve, reject) => {
+    const tx = db.transaction(ATTACHMENT_STORE, "readonly");
+    const request = tx.objectStore(ATTACHMENT_STORE).getAllKeys();
+    request.onsuccess = () => resolve(request.result || []);
+    request.onerror = () => reject(request.error || new Error("Could not list attachments."));
+  });
+  db.close();
+  return ids;
+}
+
+function referencedAttachmentIds() {
+  const ids = new Set();
+  APP_STATE.conversations.forEach((conversation) => {
+    conversation.messages.forEach((message) => {
+      (message.attachments || []).forEach((file) => {
+        if (file.id) ids.add(file.id);
+      });
+    });
+  });
+  return ids;
+}
+
+async function pruneOrphanAttachments() {
+  const keep = referencedAttachmentIds();
+  const ids = await listAttachmentIds();
+  const orphans = ids.filter((id) => !keep.has(id));
+  if (orphans.length) deleteAttachmentPayloads(orphans);
+}
+
 async function hydrateAttachmentPayloads() {
   const pending = [];
   APP_STATE.conversations.forEach((conversation) => {
@@ -1138,16 +1171,67 @@ async function hydrateAttachmentPayloads() {
       (message.attachments || []).forEach((file) => {
         if (!file.id || file.dataUrl || file.text) return;
         pending.push(
-          getAttachmentPayload(file.id).then((payload) => {
-            if (!payload) return;
-            if (payload.dataUrl) file.dataUrl = payload.dataUrl;
-            if (payload.text) file.text = payload.text;
-          })
+          getAttachmentPayload(file.id)
+            .then((payload) => {
+              if (!payload) return;
+              if (payload.dataUrl) file.dataUrl = payload.dataUrl;
+              if (payload.text) file.text = payload.text;
+              file.stored = true;
+            })
+            .catch(() => {})
         );
       });
     });
   });
   await Promise.all(pending);
+}
+
+async function persistMessageAttachments(attachments) {
+  for (const file of attachments || []) {
+    if (!file.id || file.stored) continue;
+    try {
+      await putAttachmentPayload(file.id, {
+        dataUrl: file.dataUrl,
+        text: file.text,
+      });
+      file.stored = true;
+    } catch (error) {
+      file.stored = false;
+      UI.showError("This attachment will be sent, but it may not stay after a reload.");
+    }
+  }
+}
+
+function attachmentPayloadMissing(conversation) {
+  return (conversation?.messages || []).some((message) =>
+    (message.attachments || []).some(
+      (file) => file.id && file.stored && !file.dataUrl && file.text == null
+    )
+  );
+}
+
+async function ensureAttachmentsReady() {
+  await attachmentHydration;
+  const conversation = ConversationManager.getCurrentConversation();
+  if (attachmentPayloadMissing(conversation)) {
+    await hydrateAttachmentPayloads();
+  }
+}
+
+async function waitForAttachmentReads() {
+  let seen;
+  do {
+    seen = attachmentQueue;
+    await seen;
+  } while (seen !== attachmentQueue);
+}
+
+function replyIsStreaming() {
+  return Boolean(
+    document.getElementById("streaming-msg-single") ||
+      document.getElementById("streaming-msg-a") ||
+      document.getElementById("streaming-msg-b")
+  );
 }
 
 function withMime(dataUrl, mime) {
@@ -1259,15 +1343,6 @@ async function readAttachments(files) {
         continue;
       }
 
-      try {
-        await putAttachmentPayload(attachment.id, {
-          dataUrl: attachment.dataUrl,
-          text: attachment.text,
-        });
-      } catch (error) {
-        UI.showError("This attachment will be sent, but it may not stay after a reload.");
-      }
-
       APP_STATE.pendingAttachments.push(attachment);
     } catch (error) {
       UI.showError(error.message || "Could not read that file.");
@@ -1363,7 +1438,8 @@ function buildApiMessages(conversation) {
 
 async function handleSendMessage(event) {
   if (event) event.preventDefault();
-  await attachmentQueue;
+  await waitForAttachmentReads();
+  await ensureAttachmentsReady();
   const messageText = elements.messageInput.value.trim();
   const attachments = APP_STATE.pendingAttachments.slice();
   if ((!messageText && !attachments.length) || APP_STATE.isLoading) return;
@@ -1388,6 +1464,7 @@ async function handleSendMessage(event) {
     UI.renderConversations();
   }
 
+  await persistMessageAttachments(attachments);
   ConversationManager.addMessage("user", messageText, null, null, null, null, attachments);
   APP_STATE.pendingAttachments = [];
   renderAttachmentTray();
@@ -1743,6 +1820,13 @@ async function init() {
     button.setAttribute("aria-checked", String(active));
   });
 
+  UI.renderConversations();
+  if (APP_STATE.currentConversationId) UI.renderMessages();
+
+  attachmentHydration = hydrateAttachmentPayloads()
+    .catch(() => {})
+    .then(() => pruneOrphanAttachments().catch(() => {}));
+
   if (!APP_STATE.apiKey) {
     UI.showApiKeyModal();
     // The catalog is public, so the picker can still be populated.
@@ -1751,9 +1835,10 @@ async function init() {
     await UI.loadModels();
   }
 
-  await hydrateAttachmentPayloads();
-  UI.renderConversations();
-  if (APP_STATE.currentConversationId) UI.renderMessages();
+  await attachmentHydration;
+  if (!APP_STATE.isLoading && !replyIsStreaming() && APP_STATE.currentConversationId) {
+    UI.renderMessages();
+  }
 }
 
 init();
