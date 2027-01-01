@@ -76,6 +76,7 @@ AI responses are beautifully formatted with support for:
 - **Light and dark themes** — Follows the system until you choose one
 - **Fully Responsive** — Works on desktop and mobile, including a Model A / Model B switch on small screens
 - **Keyboard** — Enter sends, Shift+Enter inserts a new line
+- **Attachments** — Images, PDFs, and text files can be attached, dropped, or pasted into the chat
 - **Privacy-First** — Everything stored in your browser
 - **Persistent Settings** — Mode, filter, theme, and model preferences remembered
 
