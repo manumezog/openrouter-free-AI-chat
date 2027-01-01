@@ -31,7 +31,8 @@ A versatile AI chat application with **single chat** and **side-by-side model co
 - **Dual Model Selection** — Choose two different AI models to compare
 - **Split-Screen Interface** — See both responses simultaneously
 - **Parallel API Calls** — Both models respond at the same time
-- **Color-Coded Panels** — Green for Model A, Orange for Model B
+- **Color-Coded Panels** — Distinct colors for Model A and Model B
+- **Searchable model picker** — Models grouped by provider, with type-to-filter search. The Free / Paid / All filter still applies.
 
 ### 📊 Response Metrics
 
@@ -63,18 +64,20 @@ AI responses are beautifully formatted with support for:
 
 - **Headers** (H1-H6) with proper styling
 - **Tables** with borders and alternating rows
-- **Code blocks** with syntax highlighting
+- **Code blocks** with a language label and a copy button
 - **Lists** (ordered and unordered)
 - **Blockquotes** with accent styling
 - **Links**, **bold**, _italic_, and ~~strikethrough~~
+- **Copy** on assistant replies
 
 ### 💾 Additional Features
 
-- **Conversation History** — All chats saved locally
-- **Premium Dark Mode** — Modern glassmorphism design
-- **Fully Responsive** — Works on desktop and mobile
+- **Conversation History** — All chats saved locally, with delete
+- **Light and dark themes** — Follows the system until you choose one
+- **Fully Responsive** — Works on desktop and mobile, including a Model A / Model B switch on small screens
+- **Keyboard** — Enter sends, Shift+Enter inserts a new line
 - **Privacy-First** — Everything stored in your browser
-- **Persistent Settings** — Mode and filter preferences remembered
+- **Persistent Settings** — Mode, filter, theme, and model preferences remembered
 
 ---
 
@@ -143,7 +146,7 @@ Access premium models like GPT-4, Claude, and more with usage-based pricing.
 openrouter-free-AI-chat/
 ├── public/
 │   ├── index.html        # Dual-mode chat layout
-│   ├── styles.css        # Dark theme + markdown styling
+│   ├── styles.css        # Light/dark theme + markdown styling
 │   └── app.js            # Mode switching, filtering & API
 ├── openRouterFreeAIchat.py  # Python CLI (single model)
 ├── firebase.json         # Firebase Hosting config
@@ -193,7 +196,7 @@ firebase deploy --only hosting
 | API       | OpenRouter API                 |
 | Hosting   | Firebase Hosting               |
 | Storage   | localStorage                   |
-| Fonts     | Google Fonts (Inter)           |
+| Fonts     | IBM Plex Sans and IBM Plex Mono |
 
 ---
 
