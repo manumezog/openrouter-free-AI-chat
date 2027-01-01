@@ -65,6 +65,7 @@ const APP_STATE = {
   selectedModelA: localStorage.getItem(STORAGE.modelA) || "",
   selectedModelB: localStorage.getItem(STORAGE.modelB) || "",
   isLoading: false,
+  pendingAttachments: [],
   modelsStatus: "idle",
   comparePanel: "A",
   pickerQuery: { single: "", A: "", B: "" },
@@ -95,6 +96,9 @@ const elements = {
   messageInput: document.getElementById("message-input"),
   sendBtn: document.getElementById("send-btn"),
   composer: document.getElementById("composer"),
+  attachBtn: document.getElementById("attach-btn"),
+  attachmentInput: document.getElementById("attachment-input"),
+  attachmentTray: document.getElementById("attachment-tray"),
   settingsBtn: document.getElementById("settings-btn"),
   settingsBtnSidebar: document.getElementById("settings-btn-sidebar"),
   themeToggle: document.getElementById("theme-toggle"),
@@ -353,7 +357,7 @@ const ConversationManager = {
     );
   },
 
-  addMessage(role, content, panel = null, model = null, metrics = null, conversationId = null) {
+  addMessage(role, content, panel = null, model = null, metrics = null, conversationId = null, attachments = null) {
     const conversation = conversationId
       ? APP_STATE.conversations.find((item) => item.id === conversationId)
       : this.getCurrentConversation();
@@ -365,6 +369,7 @@ const ConversationManager = {
       panel,
       model,
       metrics,
+      attachments: attachments || undefined,
       timestamp: new Date().toISOString(),
     });
 
@@ -372,8 +377,9 @@ const ConversationManager = {
       role === "user" &&
       conversation.messages.filter((message) => message.role === "user").length === 1
     ) {
+      const titleSource = content || attachments?.[0]?.name || "Attachment";
       conversation.title =
-        content.substring(0, 42) + (content.length > 42 ? "…" : "");
+        titleSource.substring(0, 42) + (titleSource.length > 42 ? "…" : "");
     }
 
     conversation.updatedAt = new Date().toISOString();
@@ -389,6 +395,14 @@ const ConversationManager = {
   },
 
   deleteConversation(conversationId) {
+    const removed = APP_STATE.conversations.find(
+      (conversation) => conversation.id === conversationId
+    );
+    const attachmentIds = (removed?.messages || []).flatMap((message) =>
+      (message.attachments || []).map((file) => file.id).filter(Boolean)
+    );
+    if (attachmentIds.length) deleteAttachmentPayloads(attachmentIds);
+
     APP_STATE.conversations = APP_STATE.conversations.filter(
       (conversation) => conversation.id !== conversationId
     );
@@ -406,7 +420,14 @@ const ConversationManager = {
   },
 
   saveConversations() {
-    localStorage.setItem(STORAGE.conversations, JSON.stringify(APP_STATE.conversations));
+    try {
+      localStorage.setItem(
+        STORAGE.conversations,
+        JSON.stringify(conversationsForStorage())
+      );
+    } catch (error) {
+      UI.showError("This browser could not save the chat history.");
+    }
   },
 };
 
@@ -568,7 +589,7 @@ const UI = {
     const who = message.role === "user" ? "You" : "Assistant";
     let body;
     if (message.role === "user") {
-      body = `<div class="message-body">${escapeHtml(message.content)}</div>`;
+      body = `<div class="message-body">${escapeHtml(message.content)}${renderAttachments(message.attachments)}</div>`;
     } else if (isError) {
       body = `<div class="message-body">${escapeHtml(String(message.content).replace(/^❌ Error:\s*/, ""))}</div>`;
     } else {
@@ -668,23 +689,24 @@ const UI = {
     text = text.replace(/\[([^\]]+)\]\(([^)]+)\)/g, (_, label, url) => {
       const href = safeUrl(url.replace(/&amp;/g, "&"));
       if (!href) return label;
-      return `<a href="${escapeHtml(href)}" target="_blank" rel="noopener noreferrer">${label}</a>`;
+      return `<a href="${escapeHtml(href)}" target="_blank" rel="noopener noreferrer">${applyInlineMarkup(label)}</a>`;
     });
 
-    text = text.replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>");
-    text = text.replace(/__(.+?)__/g, "<strong>$1</strong>");
-    text = text.replace(/~~(.+?)~~/g, "<del>$1</del>");
-    text = text.replace(/(^|[^\*])\*([^*\n]+)\*(?!\*)/g, "$1<em>$2</em>");
-    text = text.replace(/(^|[^\w])_([^_\n]+)_(?!\w)/g, "$1<em>$2</em>");
+    const links = [];
+    text = text.replace(/<a\s[^>]*>[\s\S]*?<\/a>/g, (link) => {
+      const token = `@@LINK${links.length}@@`;
+      links.push(link);
+      return token;
+    });
+
+    text = applyInlineMarkup(text);
+
+    links.forEach((link, index) => {
+      text = text.replace(`@@LINK${index}@@`, () => link);
+    });
 
     inlines.forEach((code, index) => {
       text = text.replace(`@@INLINE${index}@@`, () => `<code>${code}</code>`);
-    });
-
-    fences.forEach((fence, index) => {
-      const lang = fence.lang || "code";
-      const html = `<div class="code-wrap"><div class="code-bar"><span>${escapeHtml(lang)}</span><button type="button" class="code-copy" data-copy-code>Copy</button></div><pre><code>${escapeHtml(fence.code.replace(/\n$/, ""))}</code></pre></div>`;
-      text = text.replace(`@@FENCE${index}@@`, () => html);
     });
 
     text = text
@@ -692,15 +714,20 @@ const UI = {
       .map((block) => {
         const trimmed = block.trim();
         if (!trimmed) return "";
-        if (
-          /^<(h[1-4]|ul|ol|table|blockquote|hr|pre|div)/.test(trimmed) ||
-          trimmed.includes('<div class="code-wrap">')
-        ) {
+        if (/^@@FENCE\d+@@$/.test(trimmed)) return trimmed;
+        if (/^<(h[1-4]|ul|ol|table|blockquote|hr|pre|div)/.test(trimmed)) {
           return trimmed.replace(/\n/g, "");
         }
         return `<p>${trimmed.replace(/\n/g, "<br>")}</p>`;
       })
       .join("");
+
+    fences.forEach((fence, index) => {
+      const lang = fence.lang || "code";
+      const html = `<div class="code-wrap"><div class="code-bar"><span>${escapeHtml(lang)}</span><button type="button" class="code-copy" data-copy-code>Copy</button></div><pre><code>${escapeHtml(fence.code.replace(/\n$/, ""))}</code></pre></div>`;
+      text = text.replace(`@@FENCE${index}@@`, () => html);
+      text = text.replace(`<p>@@FENCE${index}@@</p>`, () => html);
+    });
 
     return text;
   },
@@ -1008,6 +1035,291 @@ function welcomeMarkup(title, lead) {
   `;
 }
 
+const ATTACHMENT_LIMITS = {
+  maxFiles: 5,
+  maxFileBytes: 4 * 1024 * 1024,
+  maxTotalBytes: 8 * 1024 * 1024,
+};
+
+const ATTACHMENT_DB = "openrouter-chat-attachments";
+const ATTACHMENT_STORE = "files";
+let attachmentQueue = Promise.resolve();
+let attachmentHydration = Promise.resolve();
+
+function applyInlineMarkup(text) {
+  return text
+    .replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>")
+    .replace(/__(.+?)__/g, "<strong>$1</strong>")
+    .replace(/~~(.+?)~~/g, "<del>$1</del>")
+    .replace(/(^|[^\*])\*([^*\n]+)\*(?!\*)/g, "$1<em>$2</em>")
+    .replace(/(^|[^\w])_([^_\n]+)_(?!\w)/g, "$1<em>$2</em>");
+}
+
+function conversationsForStorage() {
+  return APP_STATE.conversations.map((conversation) => ({
+    ...conversation,
+    messages: conversation.messages.map((message) => {
+      if (!message.attachments) return message;
+      return {
+        ...message,
+        attachments: message.attachments.map((file) =>
+          file.id
+            ? {
+                id: file.id,
+                name: file.name,
+                kind: file.kind,
+                size: file.size,
+                type: file.type,
+                stored: Boolean(file.stored),
+              }
+            : file
+        ),
+      };
+    }),
+  }));
+}
+
+function openAttachmentDb() {
+  return new Promise((resolve, reject) => {
+    if (!window.indexedDB) {
+      reject(new Error("This browser cannot store attachments."));
+      return;
+    }
+    const request = indexedDB.open(ATTACHMENT_DB, 1);
+    request.onupgradeneeded = () => {
+      if (!request.result.objectStoreNames.contains(ATTACHMENT_STORE)) {
+        request.result.createObjectStore(ATTACHMENT_STORE);
+      }
+    };
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error || new Error("Could not open attachment storage."));
+  });
+}
+
+async function putAttachmentPayload(id, payload) {
+  const db = await openAttachmentDb();
+  await new Promise((resolve, reject) => {
+    const tx = db.transaction(ATTACHMENT_STORE, "readwrite");
+    tx.objectStore(ATTACHMENT_STORE).put(payload, id);
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error || new Error("Could not save that attachment."));
+  });
+  db.close();
+}
+
+async function getAttachmentPayload(id) {
+  const db = await openAttachmentDb();
+  const payload = await new Promise((resolve, reject) => {
+    const tx = db.transaction(ATTACHMENT_STORE, "readonly");
+    const request = tx.objectStore(ATTACHMENT_STORE).get(id);
+    request.onsuccess = () => resolve(request.result || null);
+    request.onerror = () => reject(request.error || new Error("Could not read that attachment."));
+  });
+  db.close();
+  return payload;
+}
+
+function deleteAttachmentPayloads(ids) {
+  openAttachmentDb()
+    .then(
+      (db) =>
+        new Promise((resolve, reject) => {
+          const tx = db.transaction(ATTACHMENT_STORE, "readwrite");
+          ids.forEach((id) => tx.objectStore(ATTACHMENT_STORE).delete(id));
+          tx.oncomplete = () => resolve();
+          tx.onerror = () => reject(tx.error);
+        }).finally(() => db.close())
+    )
+    .catch(() => {});
+}
+
+async function hydrateAttachmentPayloads() {
+  const pending = [];
+  APP_STATE.conversations.forEach((conversation) => {
+    conversation.messages.forEach((message) => {
+      (message.attachments || []).forEach((file) => {
+        if (!file.id || file.dataUrl || file.text) return;
+        pending.push(
+          getAttachmentPayload(file.id)
+            .then((payload) => {
+              if (!payload) return;
+              if (payload.dataUrl) file.dataUrl = payload.dataUrl;
+              if (payload.text) file.text = payload.text;
+              file.stored = true;
+            })
+            .catch(() => {})
+        );
+      });
+    });
+  });
+  await Promise.all(pending);
+}
+
+async function persistMessageAttachments(attachments) {
+  for (const file of attachments || []) {
+    if (!file.id || file.stored) continue;
+    try {
+      await putAttachmentPayload(file.id, {
+        dataUrl: file.dataUrl,
+        text: file.text,
+      });
+      file.stored = true;
+    } catch (error) {
+      file.stored = false;
+      UI.showError("This attachment will be sent, but it may not stay after a reload.");
+    }
+  }
+}
+
+function attachmentPayloadMissing(conversation) {
+  return (conversation?.messages || []).some((message) =>
+    (message.attachments || []).some(
+      (file) => file.id && file.stored && !file.dataUrl && file.text == null
+    )
+  );
+}
+
+async function ensureAttachmentsReady() {
+  await attachmentHydration;
+  const conversation = ConversationManager.getCurrentConversation();
+  if (attachmentPayloadMissing(conversation)) {
+    await hydrateAttachmentPayloads();
+  }
+}
+
+async function waitForAttachmentReads() {
+  let seen;
+  do {
+    seen = attachmentQueue;
+    await seen;
+  } while (seen !== attachmentQueue);
+}
+
+function replyIsStreaming() {
+  return Boolean(
+    document.getElementById("streaming-msg-single") ||
+      document.getElementById("streaming-msg-a") ||
+      document.getElementById("streaming-msg-b")
+  );
+}
+
+function withMime(dataUrl, mime) {
+  const comma = dataUrl.indexOf(",");
+  if (comma < 0) return dataUrl;
+  return `data:${mime};base64,${dataUrl.slice(comma + 1)}`;
+}
+
+function attachmentKind(file) {
+  if (file.type.startsWith("image/")) return "image";
+  if (file.type === "application/pdf" || /\.pdf$/i.test(file.name)) return "pdf";
+  if (
+    file.type.startsWith("text/") ||
+    /\.(txt|md|markdown|json|csv|js|ts|py|html|css|xml|yml|yaml|log)$/i.test(file.name)
+  ) {
+    return "text";
+  }
+  return "";
+}
+
+function readFileAsDataUrl(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result || ""));
+    reader.onerror = () => reject(new Error("Could not read that file."));
+    reader.readAsDataURL(file);
+  });
+}
+
+function readFileAsText(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result || ""));
+    reader.onerror = () => reject(new Error("Could not read that file."));
+    reader.readAsText(file);
+  });
+}
+
+function renderAttachmentTray() {
+  const tray = elements.attachmentTray;
+  if (!tray) return;
+  tray.hidden = APP_STATE.pendingAttachments.length === 0;
+  tray.innerHTML = APP_STATE.pendingAttachments
+    .map((file, index) => {
+      const preview =
+        file.kind === "image"
+          ? `<img src="${escapeHtml(file.dataUrl)}" alt="">`
+          : "";
+      return `<div class="attachment-chip">${preview}<span>${escapeHtml(file.name)}</span><button type="button" data-remove-attachment="${index}" aria-label="Remove ${escapeHtml(file.name)}">×</button></div>`;
+    })
+    .join("");
+  tray.querySelectorAll("[data-remove-attachment]").forEach((button) => {
+    button.addEventListener("click", () => {
+      APP_STATE.pendingAttachments.splice(Number(button.dataset.removeAttachment), 1);
+      renderAttachmentTray();
+    });
+  });
+}
+
+function pendingAttachmentBytes() {
+  return APP_STATE.pendingAttachments.reduce((sum, file) => sum + (file.size || 0), 0);
+}
+
+function addAttachments(fileList) {
+  const files = [...fileList];
+  if (!files.length) return attachmentQueue;
+  attachmentQueue = attachmentQueue.then(() => readAttachments(files)).catch(() => {});
+  return attachmentQueue;
+}
+
+async function readAttachments(files) {
+  for (const file of files) {
+    if (APP_STATE.pendingAttachments.length >= ATTACHMENT_LIMITS.maxFiles) {
+      UI.showError("You can attach up to 5 files.");
+      break;
+    }
+    const kind = attachmentKind(file);
+    if (!kind) {
+      UI.showError(`${file.name} is not a supported attachment.`);
+      continue;
+    }
+    if (
+      file.size > ATTACHMENT_LIMITS.maxFileBytes ||
+      pendingAttachmentBytes() + file.size > ATTACHMENT_LIMITS.maxTotalBytes
+    ) {
+      UI.showError("Attachments must be under 4 MB each and 8 MB total.");
+      continue;
+    }
+
+    try {
+      const attachment = {
+        id: `${Date.now()}-${Math.random().toString(16).slice(2)}`,
+        name: file.name,
+        kind,
+        size: file.size,
+        type: kind === "pdf" ? "application/pdf" : file.type,
+      };
+      if (kind === "text") attachment.text = await readFileAsText(file);
+      else {
+        const dataUrl = await readFileAsDataUrl(file);
+        attachment.dataUrl = kind === "pdf" ? withMime(dataUrl, "application/pdf") : dataUrl;
+      }
+
+      if (
+        APP_STATE.pendingAttachments.length >= ATTACHMENT_LIMITS.maxFiles ||
+        pendingAttachmentBytes() + file.size > ATTACHMENT_LIMITS.maxTotalBytes
+      ) {
+        UI.showError("Attachments must be under 4 MB each and 8 MB total.");
+        continue;
+      }
+
+      APP_STATE.pendingAttachments.push(attachment);
+    } catch (error) {
+      UI.showError(error.message || "Could not read that file.");
+    }
+  }
+  renderAttachmentTray();
+}
+
 function containerFor(panel) {
   if (panel === "single") return elements.messagesContainerSingle;
   if (panel === "A") return elements.messagesContainerA;
@@ -1046,27 +1358,81 @@ function calculateMetrics(response, modelId, promptText) {
   };
 }
 
-function buildApiMessages(conversation, latestUserText) {
-  const history = [];
-  conversation.messages.forEach((message) => {
-    if (message.role === "user") {
-      history.push({ role: "user", content: message.content });
+function renderAttachments(attachments) {
+  if (!attachments || !attachments.length) return "";
+  const items = attachments
+    .map((file) => {
+      if (file.kind === "image" && file.dataUrl) {
+        return `<img src="${escapeHtml(file.dataUrl)}" alt="${escapeHtml(file.name)}">`;
+      }
+      return `<span class="message-file">${escapeHtml(file.name)}</span>`;
+    })
+    .join("");
+  return `<div class="message-attachments">${items}</div>`;
+}
+
+function apiContentForUserMessage(message) {
+  const attachments = message.attachments || [];
+  if (!attachments.length) return message.content || "";
+
+  const parts = [];
+  const textBits = [];
+  if (message.content) textBits.push(message.content);
+
+  attachments.forEach((file) => {
+    if (file.kind === "text") {
+      textBits.push(`Attached file: ${file.name}\n\n${file.text || ""}`);
+    } else if (file.kind === "image" && file.dataUrl) {
+      parts.push({ type: "image_url", image_url: { url: file.dataUrl } });
+    } else if (file.kind === "pdf" && file.dataUrl) {
+      parts.push({
+        type: "file",
+        file: { filename: file.name, file_data: file.dataUrl },
+      });
     }
   });
 
-  // Keep the previous behavior of sending user turns, and include the latest prompt.
-  if (!history.length || history[history.length - 1].content !== latestUserText) {
-    history.push({ role: "user", content: latestUserText });
-  }
-  return history;
+  if (textBits.length) parts.unshift({ type: "text", text: textBits.join("\n\n") });
+  return parts.length === 1 && parts[0].type === "text" ? parts[0].text : parts;
+}
+
+function buildApiMessages(conversation) {
+  return conversation.messages
+    .filter((message) => message.role === "user")
+    .map((message) => ({
+      role: "user",
+      content: apiContentForUserMessage(message),
+    }));
+}
+
+function unlockComposer() {
+  APP_STATE.isLoading = false;
+  elements.sendBtn.disabled = false;
 }
 
 async function handleSendMessage(event) {
   if (event) event.preventDefault();
+  if (APP_STATE.isLoading) return;
+  APP_STATE.isLoading = true;
+  elements.sendBtn.disabled = true;
+
+  try {
+    await waitForAttachmentReads();
+    await ensureAttachmentsReady();
+  } catch (error) {
+    unlockComposer();
+    return;
+  }
+
   const messageText = elements.messageInput.value.trim();
-  if (!messageText || APP_STATE.isLoading) return;
+  let attachments = APP_STATE.pendingAttachments.slice();
+  if (!messageText && !attachments.length) {
+    unlockComposer();
+    return;
+  }
 
   if (!APP_STATE.apiKey) {
+    unlockComposer();
     UI.showApiKeyModal();
     return;
   }
@@ -1074,30 +1440,48 @@ async function handleSendMessage(event) {
   if (APP_STATE.chatMode === "single") {
     if (!APP_STATE.selectedModelSingle) {
       UI.showError("Please select a model");
+      unlockComposer();
       return;
     }
   } else if (!APP_STATE.selectedModelA || !APP_STATE.selectedModelB) {
     UI.showError("Please select both Model A and Model B");
+    unlockComposer();
     return;
   }
 
-  if (!ConversationManager.getCurrentConversation()) {
-    ConversationManager.createConversation();
+  let conversation = ConversationManager.getCurrentConversation();
+  if (!conversation) {
+    conversation = ConversationManager.createConversation();
     UI.renderConversations();
   }
+  const conversationId = conversation.id;
 
-  ConversationManager.addMessage("user", messageText);
+  await persistMessageAttachments(attachments);
+
+  if (!APP_STATE.conversations.some((item) => item.id === conversationId)) {
+    UI.showError("That chat was removed before the message could be sent.");
+    unlockComposer();
+    return;
+  }
+
+  const pendingIds = new Set(APP_STATE.pendingAttachments.map((file) => file.id));
+  attachments = attachments.filter((file) => pendingIds.has(file.id));
+  if (!messageText && !attachments.length) {
+    unlockComposer();
+    return;
+  }
+
+  ConversationManager.addMessage("user", messageText, null, null, null, conversationId, attachments);
+  const sentIds = new Set(attachments.map((file) => file.id));
+  APP_STATE.pendingAttachments = APP_STATE.pendingAttachments.filter((file) => !sentIds.has(file.id));
+  renderAttachmentTray();
   elements.messageInput.value = "";
   elements.messageInput.style.height = "auto";
   UI.renderConversations();
   UI.renderMessages();
 
-  APP_STATE.isLoading = true;
-  elements.sendBtn.disabled = true;
-
-  const conversation = ConversationManager.getCurrentConversation();
-  const conversationId = conversation.id;
-  const currentMessages = buildApiMessages(conversation, messageText);
+  conversation = APP_STATE.conversations.find((item) => item.id === conversationId);
+  const currentMessages = buildApiMessages(conversation);
   const stillCurrent = () => APP_STATE.currentConversationId === conversationId;
 
   if (APP_STATE.chatMode === "single") {
@@ -1351,6 +1735,39 @@ elements.themeToggle.addEventListener("click", toggleTheme);
 elements.themeToggleSidebar.addEventListener("click", toggleTheme);
 elements.messageInput.addEventListener("input", handleTextareaInput);
 elements.messageInput.addEventListener("keydown", handleComposerKey);
+elements.attachBtn.addEventListener("click", () => elements.attachmentInput.click());
+elements.attachmentInput.addEventListener("change", () => {
+  addAttachments(elements.attachmentInput.files);
+  elements.attachmentInput.value = "";
+});
+elements.messageInput.addEventListener("paste", (event) => {
+  const files = [...(event.clipboardData?.files || [])];
+  if (files.length) {
+    event.preventDefault();
+    addAttachments(files);
+  }
+});
+function dragHasFiles(event) {
+  return [...(event.dataTransfer?.types || [])].includes("Files");
+}
+
+["dragenter", "dragover"].forEach((type) => {
+  elements.composer.addEventListener(type, (event) => {
+    if (!dragHasFiles(event)) return;
+    event.preventDefault();
+    elements.composer.classList.add("dragover");
+  });
+});
+elements.composer.addEventListener("dragleave", () => {
+  elements.composer.classList.remove("dragover");
+});
+elements.composer.addEventListener("drop", (event) => {
+  elements.composer.classList.remove("dragover");
+  const files = [...(event.dataTransfer?.files || [])];
+  if (!files.length) return;
+  event.preventDefault();
+  addAttachments(files);
+});
 
 elements.chatModeToggle.querySelectorAll(".segment").forEach((button) => {
   button.addEventListener("click", () => handleChatModeChange(button.dataset.mode));
@@ -1406,6 +1823,11 @@ async function init() {
     button.setAttribute("aria-checked", String(active));
   });
 
+  UI.renderConversations();
+  if (APP_STATE.currentConversationId) UI.renderMessages();
+
+  attachmentHydration = hydrateAttachmentPayloads().catch(() => {});
+
   if (!APP_STATE.apiKey) {
     UI.showApiKeyModal();
     // The catalog is public, so the picker can still be populated.
@@ -1414,8 +1836,10 @@ async function init() {
     await UI.loadModels();
   }
 
-  UI.renderConversations();
-  if (APP_STATE.currentConversationId) UI.renderMessages();
+  await attachmentHydration;
+  if (!APP_STATE.isLoading && !replyIsStreaming() && APP_STATE.currentConversationId) {
+    UI.renderMessages();
+  }
 }
 
 init();
