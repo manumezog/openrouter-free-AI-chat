@@ -148,6 +148,8 @@ a:hover {
   display: flex;
   flex-direction: column;
   min-width: 0;
+  min-height: 0;
+  overflow: hidden;
   background: var(--bg-elev);
   border-right: 1px solid var(--line);
 }
@@ -209,6 +211,7 @@ a:hover {
 
 .conversations-list {
   flex: 1;
+  min-height: 0;
   overflow: auto;
   padding: 8px;
   display: flex;
@@ -459,12 +462,18 @@ a:hover {
   top: calc(100% + 6px);
   left: 0;
   right: 0;
-  min-width: min(420px, 80vw);
+  width: max(100%, min(420px, calc(100vw - 32px)));
+  max-width: calc(100vw - 32px);
   background: var(--bg-elev);
   border: 1px solid var(--line-strong);
   border-radius: 12px;
   box-shadow: var(--shadow);
   overflow: hidden;
+}
+
+.picker-b .model-panel {
+  left: auto;
+  right: 0;
 }
 
 .model-search {
@@ -1305,7 +1314,11 @@ html[data-theme="light"] .theme-icon::before {
   }
 
   .topbar-row {
-    flex-wrap: nowrap;
+    flex-wrap: wrap;
+  }
+
+  .conversation-delete {
+    opacity: 1;
   }
 
   .topbar-actions {
@@ -1333,9 +1346,19 @@ html[data-theme="light"] .theme-icon::before {
 
   #chat-mode-toggle,
   #model-filter-toggle {
-    width: calc(50% - 5px);
+    flex: 1 1 148px;
+    width: auto;
+    min-width: 0;
   }
 
+  .icon-btn,
+  .mobile-menu-toggle {
+    width: 34px;
+    height: 34px;
+  }
+}
+
+@media (hover: none) {
   .conversation-delete {
     opacity: 1;
   }

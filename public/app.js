@@ -353,8 +353,10 @@ const ConversationManager = {
     );
   },
 
-  addMessage(role, content, panel = null, model = null, metrics = null) {
-    const conversation = this.getCurrentConversation();
+  addMessage(role, content, panel = null, model = null, metrics = null, conversationId = null) {
+    const conversation = conversationId
+      ? APP_STATE.conversations.find((item) => item.id === conversationId)
+      : this.getCurrentConversation();
     if (!conversation) return;
 
     conversation.messages.push({
@@ -485,15 +487,26 @@ const UI = {
       const container = elements.messagesContainerSingle;
       container.innerHTML = `<div class="thread"></div>`;
       const thread = container.firstElementChild;
-      const hasSingle = conversation.messages.some((message) => message.panel === "single");
-      conversation.messages.forEach((message) => {
-        const showAssistant = hasSingle
-          ? message.panel === "single"
-          : message.panel === "A" || message.panel === "single";
-        if (message.role === "user" || showAssistant) {
+      const messages = conversation.messages;
+      for (let index = 0; index < messages.length; index += 1) {
+        const message = messages[index];
+        if (message.role === "user") {
+          thread.appendChild(this.createMessageElement(message));
+          const replies = [];
+          let next = index + 1;
+          while (next < messages.length && messages[next].role !== "user") {
+            replies.push(messages[next]);
+            next += 1;
+          }
+          const chosen =
+            replies.find((reply) => reply.panel === "single") ||
+            replies.find((reply) => reply.panel === "A");
+          if (chosen) thread.appendChild(this.createMessageElement(chosen));
+          index = next - 1;
+        } else if (message.panel === "single" || message.panel === "A") {
           thread.appendChild(this.createMessageElement(message));
         }
-      });
+      }
     } else {
       this.renderComparePanel(elements.messagesContainerA, conversation, "A");
       this.renderComparePanel(elements.messagesContainerB, conversation, "B");
@@ -601,6 +614,13 @@ const UI = {
 
     text = escapeHtml(text);
 
+    const inlines = [];
+    text = text.replace(/`([^`]+)`/g, (_, code) => {
+      const token = `@@INLINE${inlines.length}@@`;
+      inlines.push(code);
+      return token;
+    });
+
     text = text.replace(/(?:^|\n)((?:\|[^\n]+\|(?:\n|$))+)/g, (match, tableContent) => {
       const rows = tableContent.trim().split("\n").filter(Boolean);
       if (rows.length < 2) return match;
@@ -655,34 +675,32 @@ const UI = {
     text = text.replace(/__(.+?)__/g, "<strong>$1</strong>");
     text = text.replace(/~~(.+?)~~/g, "<del>$1</del>");
     text = text.replace(/(^|[^\*])\*([^*\n]+)\*(?!\*)/g, "$1<em>$2</em>");
-    text = text.replace(/`([^`]+)`/g, "<code>$1</code>");
+    text = text.replace(/(^|[^\w])_([^_\n]+)_(?!\w)/g, "$1<em>$2</em>");
+
+    inlines.forEach((code, index) => {
+      text = text.replace(`@@INLINE${index}@@`, () => `<code>${code}</code>`);
+    });
+
+    fences.forEach((fence, index) => {
+      const lang = fence.lang || "code";
+      const html = `<div class="code-wrap"><div class="code-bar"><span>${escapeHtml(lang)}</span><button type="button" class="code-copy" data-copy-code>Copy</button></div><pre><code>${escapeHtml(fence.code.replace(/\n$/, ""))}</code></pre></div>`;
+      text = text.replace(`@@FENCE${index}@@`, () => html);
+    });
 
     text = text
       .split(/\n{2,}/)
       .map((block) => {
         const trimmed = block.trim();
         if (!trimmed) return "";
-        if (/^<(h[1-4]|ul|ol|table|blockquote|hr|pre)/.test(trimmed) || trimmed.startsWith("@@FENCE")) {
+        if (
+          /^<(h[1-4]|ul|ol|table|blockquote|hr|pre|div)/.test(trimmed) ||
+          trimmed.includes('<div class="code-wrap">')
+        ) {
           return trimmed.replace(/\n/g, "");
         }
         return `<p>${trimmed.replace(/\n/g, "<br>")}</p>`;
       })
       .join("");
-
-    fences.forEach((fence, index) => {
-      const lang = fence.lang || "code";
-      const html = `
-        <div class="code-wrap">
-          <div class="code-bar">
-            <span>${escapeHtml(lang)}</span>
-            <button type="button" class="code-copy" data-copy-code>Copy</button>
-          </div>
-          <pre><code>${escapeHtml(fence.code.replace(/\n$/, ""))}</code></pre>
-        </div>
-      `;
-      text = text.replace(`@@FENCE${index}@@`, html);
-      text = text.replace(`<p>@@FENCE${index}@@</p>`, html);
-    });
 
     return text;
   },
@@ -742,13 +760,18 @@ const UI = {
   },
 
   async loadModels() {
+    const generation = (APP_STATE.modelLoadGeneration || 0) + 1;
+    APP_STATE.modelLoadGeneration = generation;
     APP_STATE.modelsStatus = "loading";
     this.refreshPickers();
     try {
-      APP_STATE.allModels = await OpenRouterAPI.fetchAllModels();
+      const models = await OpenRouterAPI.fetchAllModels();
+      if (generation !== APP_STATE.modelLoadGeneration) return;
+      APP_STATE.allModels = models;
       APP_STATE.modelsStatus = "ready";
       this.applyModelFilter();
     } catch (error) {
+      if (generation !== APP_STATE.modelLoadGeneration) return;
       console.error("Error loading models:", error);
       APP_STATE.modelsStatus = "error";
       this.refreshPickers();
@@ -1073,7 +1096,9 @@ async function handleSendMessage(event) {
   elements.sendBtn.disabled = true;
 
   const conversation = ConversationManager.getCurrentConversation();
+  const conversationId = conversation.id;
   const currentMessages = buildApiMessages(conversation, messageText);
+  const stillCurrent = () => APP_STATE.currentConversationId === conversationId;
 
   if (APP_STATE.chatMode === "single") {
     const streamingMsgId = "streaming-msg-single";
@@ -1083,7 +1108,9 @@ async function handleSendMessage(event) {
       const response = await OpenRouterAPI.sendMessage(
         currentMessages,
         APP_STATE.selectedModelSingle,
-        (_chunk, fullContent) => UI.updateStreamingMessage(streamingMsgId, fullContent)
+        (_chunk, fullContent) => {
+          if (stillCurrent()) UI.updateStreamingMessage(streamingMsgId, fullContent);
+        }
       );
       response.timeElapsed = ((performance.now() - startTime) / 1000).toFixed(2);
       UI.removeStreamingMessage(streamingMsgId);
@@ -1092,7 +1119,8 @@ async function handleSendMessage(event) {
         response.content,
         "single",
         APP_STATE.selectedModelSingle,
-        calculateMetrics(response, APP_STATE.selectedModelSingle, messageText)
+        calculateMetrics(response, APP_STATE.selectedModelSingle, messageText),
+        conversationId
       );
     } catch (error) {
       UI.removeStreamingMessage(streamingMsgId);
@@ -1100,7 +1128,9 @@ async function handleSendMessage(event) {
         "assistant",
         `❌ Error: ${error.message || "Failed to get response"}`,
         "single",
-        APP_STATE.selectedModelSingle
+        APP_STATE.selectedModelSingle,
+        null,
+        conversationId
       );
     }
   } else {
@@ -1113,7 +1143,9 @@ async function handleSendMessage(event) {
       OpenRouterAPI.sendMessage(
         currentMessages,
         APP_STATE.selectedModelA,
-        (_chunk, fullContent) => UI.updateStreamingMessage("streaming-msg-a", fullContent)
+        (_chunk, fullContent) => {
+          if (stillCurrent()) UI.updateStreamingMessage("streaming-msg-a", fullContent);
+        }
       ).then((result) => {
         result.timeElapsed = ((performance.now() - startTimeA) / 1000).toFixed(2);
         return result;
@@ -1121,7 +1153,9 @@ async function handleSendMessage(event) {
       OpenRouterAPI.sendMessage(
         currentMessages,
         APP_STATE.selectedModelB,
-        (_chunk, fullContent) => UI.updateStreamingMessage("streaming-msg-b", fullContent)
+        (_chunk, fullContent) => {
+          if (stillCurrent()) UI.updateStreamingMessage("streaming-msg-b", fullContent);
+        }
       ).then((result) => {
         result.timeElapsed = ((performance.now() - startTimeB) / 1000).toFixed(2);
         return result;
@@ -1137,14 +1171,17 @@ async function handleSendMessage(event) {
         responseA.value.content,
         "A",
         APP_STATE.selectedModelA,
-        calculateMetrics(responseA.value, APP_STATE.selectedModelA, messageText)
+        calculateMetrics(responseA.value, APP_STATE.selectedModelA, messageText),
+        conversationId
       );
     } else {
       ConversationManager.addMessage(
         "assistant",
         `❌ Error: ${responseA.reason?.message || "Failed to get response"}`,
         "A",
-        APP_STATE.selectedModelA
+        APP_STATE.selectedModelA,
+        null,
+        conversationId
       );
     }
 
@@ -1154,14 +1191,17 @@ async function handleSendMessage(event) {
         responseB.value.content,
         "B",
         APP_STATE.selectedModelB,
-        calculateMetrics(responseB.value, APP_STATE.selectedModelB, messageText)
+        calculateMetrics(responseB.value, APP_STATE.selectedModelB, messageText),
+        conversationId
       );
     } else {
       ConversationManager.addMessage(
         "assistant",
         `❌ Error: ${responseB.reason?.message || "Failed to get response"}`,
         "B",
-        APP_STATE.selectedModelB
+        APP_STATE.selectedModelB,
+        null,
+        conversationId
       );
     }
   }
@@ -1224,7 +1264,7 @@ function handleTextareaInput() {
 }
 
 function handleComposerKey(event) {
-  if (event.key === "Enter" && !event.shiftKey) {
+  if (event.key === "Enter" && !event.shiftKey && !event.isComposing && event.keyCode !== 229) {
     event.preventDefault();
     handleSendMessage();
   }
@@ -1234,9 +1274,9 @@ function currentTheme() {
   return document.documentElement.getAttribute("data-theme") === "light" ? "light" : "dark";
 }
 
-function applyTheme(theme) {
+function applyTheme(theme, persist) {
   document.documentElement.setAttribute("data-theme", theme);
-  localStorage.setItem(STORAGE.theme, theme);
+  if (persist) localStorage.setItem(STORAGE.theme, theme);
   const label = theme === "light" ? "Switch to dark theme" : "Switch to light theme";
   elements.themeToggle.setAttribute("aria-label", label);
   elements.themeToggleSidebar.setAttribute("aria-label", label);
@@ -1245,7 +1285,7 @@ function applyTheme(theme) {
 }
 
 function toggleTheme() {
-  applyTheme(currentTheme() === "light" ? "dark" : "light");
+  applyTheme(currentTheme() === "light" ? "dark" : "light", true);
 }
 
 function openMobileSidebar() {
@@ -1328,6 +1368,7 @@ document.querySelectorAll(".compare-tab").forEach((tab) => {
       other.classList.toggle("active", active);
       other.setAttribute("aria-selected", String(active));
     });
+    requestAnimationFrame(() => UI.scrollToBottom());
   });
 });
 
@@ -1352,7 +1393,12 @@ elements.sidebarCloseBtn.addEventListener("click", closeMobileSidebar);
 elements.sidebarOverlay.addEventListener("click", closeMobileSidebar);
 
 async function init() {
-  applyTheme(currentTheme());
+  applyTheme(currentTheme(), false);
+  window.matchMedia("(prefers-color-scheme: light)").addEventListener("change", (event) => {
+    if (!localStorage.getItem(STORAGE.theme)) {
+      applyTheme(event.matches ? "light" : "dark", false);
+    }
+  });
   UI.updateChatMode();
   elements.modelFilterToggle.querySelectorAll(".segment").forEach((button) => {
     const active = button.dataset.filter === APP_STATE.modelFilter;
